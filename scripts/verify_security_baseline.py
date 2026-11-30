@@ -352,8 +352,8 @@ else:
         engine_dependency = dependencies.get("kenato-session-engine")
         if not isinstance(engine_dependency, dict) or engine_dependency.get("path") != "../session-engine":
             errors.append("native/session-jni: session engine must remain a local path dependency")
-        if dependencies.get("zeroize") != "=1.9.1":
-            errors.append("native/session-jni: zeroize must remain exactly pinned to =1.9.1")
+        if dependencies.get("zeroize") != "=1.9.2":
+            errors.append("native/session-jni: zeroize must remain exactly pinned to =1.9.2")
 
         rust_lints = jni_manifest.get("lints", {}).get("rust", {})
         if rust_lints.get("unsafe_code") != "allow":
