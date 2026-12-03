@@ -6,6 +6,8 @@ on:
     paths:
       - ".github/workflows/m5-webrtc-video-vendor-compare.yml"
       - "scripts/compare_webrtc_video_vendors.py"
+      - "scripts/probe_webrtc_november_source.py"
+      - "scripts/test_probe_webrtc_november_source.py"
       - "scripts/test_compare_webrtc_video_vendors.py"
       - "scripts/audit_webrtc_aar.py"
       - "scripts/collect_webrtc_candidate_evidence.py"
@@ -65,5 +67,29 @@ jobs:
         with:
           name: m5-arm64-current-vendor-video-compare-json-only
           path: /tmp/kenato-m5-video-vendor-compare.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  november-source-screen:
+    name: Screen exact candidate sources for November WebRTC fixes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact research source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Offline source-screen regressions
+        run: python3 scripts/test_probe_webrtc_november_source.py
+      - name: Collect exact pinned source markers without native execution
+        run: python3 scripts/probe_webrtc_november_source.py --output /tmp/kenato-webrtc-november-source.json
+      - name: Archive source-screen JSON only
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-webrtc-november-source-screen-json
+          path: /tmp/kenato-webrtc-november-source.json
           retention-days: 7
           if-no-files-found: ignore
