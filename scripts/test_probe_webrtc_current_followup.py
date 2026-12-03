@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
+import json
 import unittest
+from unittest.mock import patch
 
 import probe_webrtc_current_followup as probe
 
@@ -8,6 +10,60 @@ class FollowupTests(unittest.TestCase):
     def test_scope(self):
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("hunks")), 18)
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("sctp")), 14)
+        self.assertEqual(sum(len(x[-1]) for x in probe.tasks("observer")), 58)
+        self.assertEqual(sum(x[3] == probe.OBSERVER_ADDED for x in probe.tasks("observer")), 1)
+        with self.assertRaises(ValueError):
+            probe.tasks("unknown")
+
+    def test_added_file_states(self):
+        for before, after, actual, status in (
+            ("", "new", "", "ADDED_FILE_ABSENT_AT_CANDIDATE"),
+            ("", "new", "new", "EXACT_ADDED_FILE_POSTIMAGE"),
+            ("", "new", "later", "ADDED_FILE_DIVERGED_REVIEW_REQUIRED"),
+            (None, "new", "new", "INCONCLUSIVE"),
+            ("old", "new", "new", "INCONCLUSIVE"),
+            ("", "new", None, "INCONCLUSIVE"),
+        ):
+            self.assertEqual(probe.review_added_file(before, after, actual)["status"], status)
+
+    def test_added_file_absence_requires_valid_directory(self):
+        build = {"name": "BUILD.gn", "type": "blob", "id": "c" * 40}
+        def directory(entries):
+            return b")]}'\n" + json.dumps({"id": "a" * 40, "entries": [build, *entries]}).encode()
+        entry = {"name": probe.OBSERVER_ADDED.rsplit("/", 1)[1],
+                 "type": "blob", "id": "b" * 40}
+        self.assertTrue(probe.added_file_present(directory([entry])))
+        self.assertFalse(probe.added_file_present(directory([])))
+        for data in (b"not a directory", directory([entry, entry]),
+                     directory([{**entry, "type": "tree"}])):
+            with self.assertRaises(ValueError):
+                probe.added_file_present(data)
+        before = probe.OBSERVER_SERIES[1][1]
+        with patch.object(probe, "bounded_get", return_value=directory([])) as get:
+            self.assertEqual(probe.retrieve(before, probe.OBSERVER_ADDED), "")
+            get.assert_called_once_with(
+                f"https://webrtc.googlesource.com/src/+/{before}/pc/?format=JSON")
+        with patch.object(probe, "bounded_get", side_effect=ValueError("network failure")):
+            with self.assertRaises(ValueError):
+                probe.retrieve(before, probe.OBSERVER_ADDED)
+        with self.assertRaises(ValueError):
+            probe.retrieve("0" * 40, probe.OBSERVER_ADDED)
+
+    def test_observer_report_never_grants_clearance(self):
+        def fetch(revision, path):
+            if path == probe.OBSERVER_ADDED:
+                return "" if revision == probe.OBSERVER_SERIES[1][1] else "added\n"
+            return revision + "\n"
+        report = probe.collect("observer", fetch=fetch)
+        self.assertEqual(len(report["rows"]), 58)
+        self.assertEqual(report["retrieval_errors"], {})
+        self.assertFalse(report["native_cve_clearance"])
+        self.assertFalse(report["concurrency_proof"])
+        self.assertFalse(report["upstream_tests_executed"])
+        self.assertFalse(report["vendor_approved"])
+        added = [row for row in report["rows"] if row["path"] == probe.OBSERVER_ADDED]
+        self.assertTrue(all(row["source_present"]["before"] is False for row in added))
+        self.assertTrue(all(row["source_sha256"]["before"] is None for row in added))
 
     def test_retained_window(self):
         before = "a\nb\nc\nold\nd\ne\nf\nz\n"

@@ -24,6 +24,28 @@ SCTP_PATHS = (
     "pc/sctp_data_channel.h", "pc/sctp_data_channel_unittest.cc",
     "pc/test/fake_data_channel_controller.h",
 )
+OBSERVER_ADDED = "pc/media_stream_observer_unittest.cc"
+OBSERVER_SERIES = (
+    ("transport_ready_send", "2fb589378b07f42eaf97a3017032b395080d514f",
+     "8bb5e8c5c41ac5ee8c4268a2982d2630be1a3fa7",
+     ("pc/BUILD.gn", "pc/data_channel_controller.cc",
+      "pc/data_channel_integrationtest.cc", "pc/sctp_data_channel.cc",
+      "pc/sctp_data_channel.h", "pc/test/integration_test_helpers.cc",
+      "pc/test/integration_test_helpers.h")),
+    ("observer_close_release", "afef16afa42fb248d85c717bfbd88d612a37722a",
+     "844fbd437ff4fcfb62e0b988484af8cabeec9973",
+     ("api/peer_connection_interface.h", "pc/BUILD.gn",
+      "pc/data_channel_controller.cc", "pc/data_channel_controller_unittest.cc",
+      "pc/media_stream_observer.cc", "pc/media_stream_observer.h",
+      OBSERVER_ADDED, "pc/peer_connection.cc", "pc/peer_connection.h",
+      "pc/peer_connection_internal.h", "pc/peer_connection_signaling_unittest.cc",
+      "pc/peer_connection_tracer_unittest.cc", "pc/rtp_transceiver.cc",
+      "pc/rtp_transceiver.h", "pc/rtp_transmission_manager.cc",
+      "pc/rtp_transmission_manager.h", "pc/sdp_offer_answer.cc",
+      "pc/sdp_offer_answer.h", "pc/test/fake_peer_connection_base.h",
+      "pc/test/mock_peer_connection_internal.h",
+      "sdk/android/src/jni/pc/media_stream.cc", "sdk/android/src/jni/pc/media_stream.h")),
+)
 # Only previously divergent paths; exact postimages need not be fetched again.
 DIVERGENCES = {
     ("130921", "pc/BUILD.gn"): ("M159", "M160"),
@@ -40,24 +62,26 @@ DIVERGENCES = {
 
 
 def tasks(scope):
+    if scope == "observer":
+        return [(name, before, after, path, tuple(prior.CANDIDATES))
+                for name, before, after, paths in OBSERVER_SERIES for path in paths]
     if scope == "sctp":
         return [( "9962_lifetime_redesign", SCTP_BEFORE, SCTP_AFTER, path,
                   tuple(prior.CANDIDATES)) for path in SCTP_PATHS]
+    if scope != "hunks":
+        raise ValueError("Unreviewed source scope")
     return [(cve, before, after, path, DIVERGENCES[cve, path])
             for cve, before, after, paths in prior.SERIES for path in paths
             if (cve, path) in DIVERGENCES]
 
 
 def allowed_requests():
-    return {(rev, path) for scope in ("hunks", "sctp")
+    return {(rev, path) for scope in ("hunks", "sctp", "observer")
             for _, before, after, path, labels in tasks(scope)
             for rev in (before, after, *(prior.CANDIDATES[x] for x in labels))}
 
 
-def retrieve(revision, path):
-    if (revision, path) not in allowed_requests():
-        raise ValueError("Unreviewed source request")
-    url = f"https://webrtc.googlesource.com/src/+/{revision}/{path}?format=TEXT"
+def bounded_get(url):
     result = subprocess.run(
         ["curl", "--silent", "--show-error", "--fail", "--proto", "=https",
          "--connect-timeout", "10", "--max-time", "25", "--retry", "2",
@@ -66,7 +90,44 @@ def retrieve(revision, path):
     )
     if not result.stdout or len(result.stdout) > prior.LIMIT:
         raise ValueError("Missing or oversized response")
-    data = base64.b64decode(b"".join(result.stdout.split()), validate=True)
+    return result.stdout
+
+
+def added_file_present(data):
+    if not data.startswith(b")]}'\n"):
+        raise ValueError("Invalid Gitiles directory response")
+    tree = json.loads(data[5:])
+    if not isinstance(tree, dict) or not isinstance(tree.get("entries"), list):
+        raise ValueError("Missing Gitiles directory entries")
+    if not isinstance(tree.get("id"), str) or not re.fullmatch(r"[0-9a-f]{40}", tree["id"]):
+        raise ValueError("Invalid Gitiles tree identity")
+    names = set()
+    present = False
+    for entry in tree["entries"]:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
+                or not isinstance(entry.get("id"), str)
+                or not re.fullmatch(r"[0-9a-f]{40}", entry["id"])
+                or entry["name"] in names):
+            raise ValueError("Invalid or duplicate directory entry")
+        names.add(entry["name"])
+        if entry["name"] == OBSERVER_ADDED.rsplit("/", 1)[1]:
+            if entry.get("type") != "blob":
+                raise ValueError("Expected added source blob")
+            present = True
+    if "BUILD.gn" not in names:
+        raise ValueError("Unexpected pc directory")
+    return present
+
+
+def retrieve(revision, path):
+    if (revision, path) not in allowed_requests():
+        raise ValueError("Unreviewed source request")
+    root = f"https://webrtc.googlesource.com/src/+/{revision}/"
+    if path == OBSERVER_ADDED and not added_file_present(
+            bounded_get(root + "pc/?format=JSON")):
+        return ""
+    data = base64.b64decode(b"".join(bounded_get(root + path + "?format=TEXT").split()),
+                            validate=True)
     if not data or len(data) > prior.LIMIT:
         raise ValueError("Missing or oversized source")
     return data.decode("utf-8", "strict")
@@ -115,6 +176,20 @@ def review_hunks(before, after, actual):
             "later_diff_truncated": len(delta) > 12000}
 
 
+def review_added_file(before, after, actual):
+    if before != "" or not after or actual is None:
+        return {"status": "INCONCLUSIVE", "hunks": []}
+    if actual == "":
+        return {"status": "ADDED_FILE_ABSENT_AT_CANDIDATE", "hunks": []}
+    if actual == after:
+        return {"status": "EXACT_ADDED_FILE_POSTIMAGE", "hunks": []}
+    delta = "".join(difflib.unified_diff(after.splitlines(keepends=True),
+                                         actual.splitlines(keepends=True),
+                                         fromfile="added", tofile="candidate", n=3))
+    return {"status": "ADDED_FILE_DIVERGED_REVIEW_REQUIRED", "hunks": [],
+            "later_diff": delta[:12000], "later_diff_truncated": len(delta) > 12000}
+
+
 def collect(scope, fetch=retrieve):
     items = tasks(scope)
     keys = {(rev, path) for _, before, after, path, labels in items
@@ -126,7 +201,7 @@ def collect(scope, fetch=retrieve):
             key = futures[future]
             try:
                 value = future.result()
-                if not value:
+                if not isinstance(value, str) or (not value and key[1] != OBSERVER_ADDED):
                     raise ValueError("Missing source")
                 texts[key] = value
             except (ValueError, OSError, subprocess.SubprocessError) as error:
@@ -136,8 +211,18 @@ def collect(scope, fetch=retrieve):
         for label in labels:
             revision = prior.CANDIDATES[label]
             try:
-                result = review_hunks(texts.get((before, path)), texts.get((after, path)),
-                                      texts.get((revision, path)))
+                inputs = tuple(texts.get((rev, path)) for rev in (before, after, revision))
+                reviewer = review_added_file if path == OBSERVER_ADDED else review_hunks
+                result = reviewer(*inputs)
+                if scope == "observer":
+                    result["source_sha256"] = {
+                        name: hashlib.sha256(value.encode()).hexdigest() if value else None
+                        for name, value in zip(("before", "after", "candidate"), inputs)}
+                    result["source_present"] = {
+                        name: bool(value) if value is not None else None
+                        for name, value in zip(("before", "after", "candidate"), inputs)}
+                    if result["status"] in ("INCONCLUSIVE", "NO_FIX_DELTA"):
+                        errors[f"{revision}/{path}/comparison"] = result["status"]
             except ValueError as error:
                 errors[f"{revision}/{path}/diff"] = str(error)
                 result = {"status": "INCONCLUSIVE", "hunks": []}
@@ -145,6 +230,10 @@ def collect(scope, fetch=retrieve):
                          "revision": revision, **result})
     report = {"scope": scope, "rows": rows, "retrieval_errors": errors,
               "native_cve_clearance": False, "vendor_approved": False}
+    if scope == "observer":
+        report["concurrency_proof"] = False
+        report["upstream_tests_executed"] = False
+        report["producer_patch_application_verified"] = False
     if scope == "sctp":
         report["lifecycle_markers"] = {}
         for label, rev in prior.CANDIDATES.items():
@@ -242,7 +331,7 @@ def collect_notice():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scope", choices=("hunks", "sctp", "license-text"), required=True)
+    parser.add_argument("--scope", choices=("hunks", "sctp", "observer", "license-text"), required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
