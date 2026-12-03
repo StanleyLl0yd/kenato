@@ -1,0 +1,45 @@
+name: M5 current WebRTC dependency and license text provenance (research only)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/m5-webrtc-current-deps.yml"
+      - "scripts/probe_webrtc_current_deps.py"
+      - "scripts/test_probe_webrtc_current_deps.py"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  evidence:
+    name: Current WebRTC ${{ matrix.scope }} provenance without JNI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [deps, manual-notice]
+    steps:
+      - name: Checkout exact research source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify supply chain and media boundary
+        run: |
+          python3 scripts/verify_ci_supply_chain.py
+          python3 scripts/verify_m5_media_boundary.py
+      - name: Offline provenance regressions
+        run: python3 scripts/test_probe_webrtc_current_deps.py
+      - name: Collect exact pinned research evidence
+        run: python3 scripts/probe_webrtc_current_deps.py --scope ${{ matrix.scope }} --output /tmp/kenato-current-webrtc-provenance.json
+      - name: Archive JSON only
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-current-webrtc-provenance-${{ matrix.scope }}
+          path: /tmp/kenato-current-webrtc-provenance.json
+          retention-days: 7
+          if-no-files-found: ignore

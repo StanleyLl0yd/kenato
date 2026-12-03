@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import struct
 import subprocess
 import tempfile
@@ -176,6 +177,22 @@ def analyze(label: str, aar: Path, *, scanner=native.scan_elf) -> dict:
         "vendor_approved": False,
     }
 
+def bounded_gradle_diagnostic(output: str | None) -> str:
+    lines = (output or "").splitlines()
+    markers = ("what went wrong", "could not", "failed", "error", "exception",
+               "status code", "too many requests")
+    selected = set(range(max(0, len(lines) - 25), len(lines)))
+    for index, line in enumerate(lines):
+        if any(marker in line.lower() for marker in markers):
+            selected.update(range(max(0, index - 1), min(len(lines), index + 2)))
+    # Disposable Gradle builds have no credentials, but avoid echoing URLs
+    # with embedded credentials or query values into public CI logs.
+    diagnostic = "\n".join(lines[i][:500] for i in sorted(selected))
+    diagnostic = re.sub(r"(https?://)[^/\s@]+@", r"\1[redacted]@", diagnostic)
+    diagnostic = re.sub(r"(https?://[^\s?]+)\?[^\s]+", r"\1?[redacted]", diagnostic)
+    return diagnostic[:8000]
+
+
 def build_disposable_video_api(wrapper: Path, aar: Path, root: Path,
                                *, runner=subprocess.run) -> dict:
     agp.write_disposable_app(root, aar)
@@ -219,7 +236,9 @@ def build_disposable_video_api(wrapper: Path, aar: Path, root: Path,
         raise CompareError("Disposable Android video API compilation timed out") from error
     if result.returncode:
         print("Disposable Android video API build exit:", result.returncode)
-        print("\n".join((result.stdout or "").splitlines()[-30:])[:4000])
+        for stream, output in (("stdout", result.stdout), ("stderr", result.stderr)):
+            print("Gradle " + stream + " (bounded diagnostic):")
+            print(bounded_gradle_diagnostic(output))
         raise CompareError("Disposable Android video API compilation failed")
     apk = root / "app/build/outputs/apk/debug/app-debug.apk"
     record = d8.inspect_arm64_apk(apk)

@@ -10,6 +10,18 @@ from unittest import mock
 import compare_webrtc_video_vendors as target
 
 class VideoCompareTests(unittest.TestCase):
+    def test_diagnostic_preserves_failure_and_redacts_url(self):
+        message = "\n".join(["* What went wrong:",
+                             "Could not GET https://user:pass@example.org/a?token=secret",
+                             "Received status code 429", *(["noise"] * 80)])
+        diagnostic = target.bounded_gradle_diagnostic(message)
+        self.assertIn("429", diagnostic)
+        self.assertIn("What went wrong", diagnostic)
+        self.assertNotIn("user:pass", diagnostic)
+        self.assertNotIn("token=secret", diagnostic)
+        self.assertLessEqual(len(diagnostic), 8000)
+        self.assertEqual(target.bounded_gradle_diagnostic(None), "")
+
     def test_exact_pins(self):
         for label, (_url, digest, size) in target.VENDORS.items():
             target.verify_pinned(label, digest, size)
