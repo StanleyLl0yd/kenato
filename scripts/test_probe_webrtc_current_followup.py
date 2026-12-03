@@ -101,6 +101,9 @@ class FollowupTests(unittest.TestCase):
         revision = probe.prior.CANDIDATES["M160"]
         report = probe.collect("teardown", fetch=lambda rev, path: rev + "\n" + path + "\n")
         expected = {x[3] for x in probe.tasks("teardown")} | set(probe.TEARDOWN_CONTEXT)
+        self.assertTrue({"sdk/android/src/java/org/webrtc/NativeLifecycleLock.java",
+                         "api/ref_counted_base.h", "api/scoped_refptr.h",
+                         "pc/peer_connection_factory_proxy.h"} <= expected)
         self.assertEqual(len(report["rows"]), 20)
         self.assertEqual(report["retrieval_errors"], {})
         self.assertEqual(set(report["source_snapshots"]), expected)

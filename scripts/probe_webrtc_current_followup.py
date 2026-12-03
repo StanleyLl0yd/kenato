@@ -98,6 +98,9 @@ TEARDOWN_CONTEXT = (
     "pc/connection_context.h", "pc/peer_connection_factory.cc",
     "pc/peer_connection_factory.h", "rtc_base/thread.cc", "rtc_base/thread.h",
     "sdk/android/api/org/webrtc/PeerConnectionFactory.java",
+    "sdk/android/src/java/org/webrtc/NativeLifecycleLock.java",
+    "api/ref_counted_base.h", "api/scoped_refptr.h",
+    "pc/peer_connection_factory_proxy.h",
     *ANDROID_PROXY_JNI_PATHS,
 )
 TEARDOWN_SOURCE_BYTES = 4 * 1024 * 1024
