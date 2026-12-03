@@ -317,6 +317,8 @@ def main() -> int:
     options.output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n",
                               encoding="utf-8")
     print("Exact m158 producer/CVE/NOTICE source audit:", result["status"])
+    if not ok:
+        print("Exact m158 evidence failure:", result.get("reason", "unknown"))
     return 0 if ok else 1
 
 
