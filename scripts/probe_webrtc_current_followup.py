@@ -71,10 +71,32 @@ TEARDOWN_SERIES = (
       "pc/rtp_transceiver.cc", "pc/rtp_transceiver.h", "pc/rtp_transceiver_unittest.cc",
       "pc/sdp_offer_answer.cc", "pc/sdp_offer_answer.h")),
 )
+ANDROID_PROXY_PATCH_COMMIT = "0e4ac19e375bd93004d6ea14daeab3f50afcb04d"
+ANDROID_PROXY_PATCH_BLOB = "6169d6ab52ddbcfc747f8bacdeed5816c565a524"
+ANDROID_PROXY_PATCH_URL = (
+    "https://raw.githubusercontent.com/shiguredo-webrtc-build/webrtc-build/"
+    + ANDROID_PROXY_PATCH_COMMIT + "/patches/android_proxy.patch"
+)
+ANDROID_PROXY_JNI_PATHS = (
+    "sdk/android/src/jni/pc/owned_factory_and_threads.cc",
+    "sdk/android/src/jni/pc/owned_factory_and_threads.h",
+    "sdk/android/src/jni/pc/peer_connection_factory.cc",
+)
+ANDROID_PROXY_PATCH_PATHS = {
+    *ANDROID_PROXY_JNI_PATHS,
+    "sdk/android/BUILD.gn",
+    "sdk/android/api/org/webrtc/PeerConnectionDependencies.java",
+    "sdk/android/api/org/webrtc/PeerConnectionFactory.java",
+    "sdk/android/api/org/webrtc/ProxyType.java",
+}
 TEARDOWN_CONTEXT = (
     "pc/channel.cc", "pc/channel.h", "pc/audio_rtp_receiver.cc",
-    "pc/video_rtp_receiver.cc", "rtc_base/task_utils/pending_task_safety_flag.h",
-    "rtc_base/task_utils/pending_task_safety_flag.cc",
+    "pc/video_rtp_receiver.cc", "api/task_queue/pending_task_safety_flag.h",
+    "api/task_queue/pending_task_safety_flag.cc", "pc/connection_context.cc",
+    "pc/connection_context.h", "pc/peer_connection_factory.cc",
+    "pc/peer_connection_factory.h", "rtc_base/thread.cc", "rtc_base/thread.h",
+    "sdk/android/api/org/webrtc/PeerConnectionFactory.java",
+    *ANDROID_PROXY_JNI_PATHS,
 )
 TEARDOWN_SOURCE_BYTES = 4 * 1024 * 1024
 DETAIL_DIFF_BYTES = 512 * 1024
@@ -340,6 +362,74 @@ def collect(scope, fetch=retrieve):
     return report
 
 
+def git_blob_id(data):
+    # SHA-1 is the pinned Git object format, not a new signature scheme.
+    header = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
+
+
+def validate_android_proxy_patch(data):
+    if not isinstance(data, bytes) or not 1 <= len(data) <= DETAIL_DIFF_BYTES:
+        raise ValueError("Invalid Android proxy patch size")
+    if git_blob_id(data) != ANDROID_PROXY_PATCH_BLOB:
+        raise ValueError("Android proxy patch Git blob mismatch")
+    patch = data.decode("utf-8", "strict")
+    headers = [line for line in patch.splitlines() if line.startswith("diff --git ")]
+    expected = {f"diff --git a/{path} b/{path}" for path in ANDROID_PROXY_PATCH_PATHS}
+    if len(headers) != len(expected) or set(headers) != expected:
+        raise ValueError("Unexpected Android proxy patch paths")
+
+
+def replay_android_proxy_jni(snapshots, get=bounded_get):
+    data = get(ANDROID_PROXY_PATCH_URL)
+    validate_android_proxy_patch(data)
+    paths = ANDROID_PROXY_JNI_PATHS
+    before = {}
+    revision = prior.CANDIDATES["M160"]
+    for path in paths:
+        row = snapshots.get(path)
+        if not isinstance(row, dict) or row.get("revision") != revision:
+            raise ValueError("Missing exact Android JNI source")
+        source = row.get("text")
+        if not isinstance(source, str):
+            raise ValueError("Missing Android JNI source text")
+        encoded = source.encode("utf-8")
+        if (not 1 <= len(encoded) <= prior.LIMIT or len(encoded) != row.get("bytes")
+                or hashlib.sha256(encoded).hexdigest() != row.get("sha256")):
+            raise ValueError("Android JNI source snapshot mismatch")
+        before[path] = encoded
+    with tempfile.TemporaryDirectory(prefix="kenato-m160-jni-patch-") as root:
+        work = Path(root)
+        for path, source in before.items():
+            dest = work / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(source)
+        patch_path = work / "publisher.patch"
+        patch_path.write_bytes(data)
+        command = ["git", "apply", "--whitespace=nowarn",
+                   *(f"--include={path}" for path in paths)]
+        for flags in (["--check"], []):
+            subprocess.run(command + flags + [str(patch_path)], cwd=work, check=True,
+                           capture_output=True, timeout=30)
+        rows = {}
+        for path in paths:
+            after = (work / path).read_bytes()
+            if after == before[path] or not 1 <= len(after) <= prior.LIMIT:
+                raise ValueError("Unchanged or oversized Android JNI postimage")
+            rows[path] = {
+                "before_sha256": hashlib.sha256(before[path]).hexdigest(),
+                "after_sha256": hashlib.sha256(after).hexdigest(),
+                "after_bytes": len(after), "after_text": after.decode("utf-8", "strict"),
+            }
+    return {
+        "status": "EXACT_JNI_SOURCE_PATCH_REPLAY_NOT_PRODUCER_ATTESTATION",
+        "patch_commit": ANDROID_PROXY_PATCH_COMMIT, "patch_git_blob": ANDROID_PROXY_PATCH_BLOB,
+        "patch_sha256": hashlib.sha256(data).hexdigest(), "source_revision": revision,
+        "rows": rows, "actual_producer_postimages_verified": False,
+        "compiled_binary_verified": False,
+    }
+
+
 # Positive text markers are candidate families, never an SPDX conclusion.
 LICENSE_MARKERS = {
     "Apache-2.0": ("apache license", "version 2.0", "grant of patent license"),
@@ -416,6 +506,12 @@ def main():
     args = parser.parse_args()
     try:
         report = collect_notice() if args.scope == "license-text" else collect(args.scope)
+        if args.scope == "teardown" and not report["retrieval_errors"]:
+            try:
+                report["android_proxy_jni_replay"] = replay_android_proxy_jni(
+                    report["source_snapshots"])
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                report["retrieval_errors"]["android_proxy_jni_replay"] = type(error).__name__
     except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
         report = {"retrieval_errors": {args.scope: str(error)[:160]}, "vendor_approved": False}
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -426,6 +522,8 @@ def main():
                       if key not in ("complete_upstream_fix_delta", "complete_later_delta", "hunks")}
                      for row in report.get("rows", [])],
             "source_snapshot_count": report.get("source_snapshot_count"),
+            "android_proxy_jni_replay_status": report.get(
+                "android_proxy_jni_replay", {}).get("status"),
             "vendor_approved": False,
         }, sort_keys=True))
     else:

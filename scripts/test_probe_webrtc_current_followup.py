@@ -133,6 +133,43 @@ class FollowupTests(unittest.TestCase):
             self.assertEqual(report["source_snapshots"], {})
             self.assertFalse(report["vendor_approved"])
 
+    def test_android_proxy_patch_identity_and_paths(self):
+        data = "\n".join(sorted(
+            f"diff --git a/{path} b/{path}" for path in probe.ANDROID_PROXY_PATCH_PATHS
+        )).encode()
+        with patch.object(probe, "ANDROID_PROXY_PATCH_BLOB", probe.git_blob_id(data)):
+            probe.validate_android_proxy_patch(data)
+            with self.assertRaisesRegex(ValueError, "blob mismatch"):
+                probe.validate_android_proxy_patch(data + b"x")
+        extra = data + b"\ndiff --git a/other b/other"
+        with patch.object(probe, "ANDROID_PROXY_PATCH_BLOB", probe.git_blob_id(extra)):
+            with self.assertRaisesRegex(ValueError, "patch paths"):
+                probe.validate_android_proxy_patch(extra)
+
+    def test_android_proxy_jni_replay_exact_source(self):
+        import hashlib
+        paths = probe.ANDROID_PROXY_JNI_PATHS
+        revision = probe.prior.CANDIDATES["M160"]
+        old = b"old\n"
+        snapshots = {path: {"revision": revision, "text": old.decode(), "bytes": len(old),
+                            "sha256": hashlib.sha256(old).hexdigest()} for path in paths}
+        data = "".join(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
+                       "@@ -1 +1 @@\n-old\n+new\n"
+                       for path in paths).encode()
+        with patch.object(probe, "ANDROID_PROXY_PATCH_BLOB", probe.git_blob_id(data)), \
+                patch.object(probe, "ANDROID_PROXY_PATCH_PATHS", set(paths)):
+            report = probe.replay_android_proxy_jni(snapshots, get=lambda url: data)
+            self.assertEqual(set(report["rows"]), set(paths))
+            self.assertTrue(all(row["after_text"] == "new\n" for row in report["rows"].values()))
+            self.assertFalse(report["actual_producer_postimages_verified"])
+            self.assertFalse(report["compiled_binary_verified"])
+            bad = {**snapshots, paths[0]: {**snapshots[paths[0]], "sha256": "0" * 64}}
+            with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+                probe.replay_android_proxy_jni(bad, get=lambda url: data)
+            bad = {**snapshots, paths[0]: {**snapshots[paths[0]], "revision": "0" * 40}}
+            with self.assertRaisesRegex(ValueError, "exact Android JNI source"):
+                probe.replay_android_proxy_jni(bad, get=lambda url: data)
+
     def test_retained_window(self):
         before = "a\nb\nc\nold\nd\ne\nf\nz\n"
         after = before.replace("old", "new")
