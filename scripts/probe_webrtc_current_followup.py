@@ -46,6 +46,16 @@ OBSERVER_SERIES = (
       "pc/test/mock_peer_connection_internal.h",
       "sdk/android/src/jni/pc/media_stream.cc", "sdk/android/src/jni/pc/media_stream.h")),
 )
+OBSERVER_DETAIL = {
+    ("transport_ready_send", "pc/BUILD.gn"),
+    ("observer_close_release", "pc/BUILD.gn"),
+    ("observer_close_release", "pc/peer_connection.cc"),
+    ("observer_close_release", "pc/peer_connection.h"),
+    ("observer_close_release", "pc/sdp_offer_answer.cc"),
+    ("observer_close_release", "pc/sdp_offer_answer.h"),
+    ("observer_close_release", "pc/test/mock_peer_connection_internal.h"),
+}
+DETAIL_DIFF_BYTES = 512 * 1024
 # Only previously divergent paths; exact postimages need not be fetched again.
 DIVERGENCES = {
     ("130921", "pc/BUILD.gn"): ("M159", "M160"),
@@ -62,6 +72,10 @@ DIVERGENCES = {
 
 
 def tasks(scope):
+    if scope == "observer-detail":
+        return [(name, before, after, path, ("M160",))
+                for name, before, after, paths in OBSERVER_SERIES for path in paths
+                if (name, path) in OBSERVER_DETAIL]
     if scope == "observer":
         return [(name, before, after, path, tuple(prior.CANDIDATES))
                 for name, before, after, paths in OBSERVER_SERIES for path in paths]
@@ -190,6 +204,19 @@ def review_added_file(before, after, actual):
             "later_diff": delta[:12000], "later_diff_truncated": len(delta) > 12000}
 
 
+def complete_delta(before, after, fromfile, tofile):
+    if not before or not after:
+        raise ValueError("Missing complete delta source")
+    old, new = (value.splitlines(keepends=True) for value in (before, after))
+    if max(len(old), len(new)) > 30000:
+        raise ValueError("Complete delta exceeds line bound")
+    delta = "".join(difflib.unified_diff(old, new, fromfile=fromfile, tofile=tofile, n=5))
+    encoded = delta.encode("utf-8")
+    if len(encoded) > DETAIL_DIFF_BYTES:
+        raise ValueError("Complete delta exceeds byte bound")
+    return {"text": delta, "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest()}
+
+
 def collect(scope, fetch=retrieve):
     items = tasks(scope)
     keys = {(rev, path) for _, before, after, path, labels in items
@@ -214,7 +241,14 @@ def collect(scope, fetch=retrieve):
                 inputs = tuple(texts.get((rev, path)) for rev in (before, after, revision))
                 reviewer = review_added_file if path == OBSERVER_ADDED else review_hunks
                 result = reviewer(*inputs)
-                if scope == "observer":
+                if scope == "observer-detail":
+                    result["complete_upstream_fix_delta"] = complete_delta(
+                        inputs[0], inputs[1], "parent", "fix")
+                    result["complete_later_delta"] = complete_delta(
+                        inputs[1], inputs[2], "fix", "candidate")
+                    result.pop("later_diff", None)
+                    result.pop("later_diff_truncated", None)
+                if scope in ("observer", "observer-detail"):
                     result["source_sha256"] = {
                         name: hashlib.sha256(value.encode()).hexdigest() if value else None
                         for name, value in zip(("before", "after", "candidate"), inputs)}
@@ -224,13 +258,13 @@ def collect(scope, fetch=retrieve):
                     if result["status"] in ("INCONCLUSIVE", "NO_FIX_DELTA"):
                         errors[f"{revision}/{path}/comparison"] = result["status"]
             except ValueError as error:
-                errors[f"{revision}/{path}/diff"] = str(error)
+                errors[f"{cve}/{revision}/{path}/diff"] = str(error)
                 result = {"status": "INCONCLUSIVE", "hunks": []}
             rows.append({"cve": cve, "path": path, "candidate": label,
                          "revision": revision, **result})
     report = {"scope": scope, "rows": rows, "retrieval_errors": errors,
               "native_cve_clearance": False, "vendor_approved": False}
-    if scope == "observer":
+    if scope in ("observer", "observer-detail"):
         report["concurrency_proof"] = False
         report["upstream_tests_executed"] = False
         report["producer_patch_application_verified"] = False
@@ -331,7 +365,7 @@ def collect_notice():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scope", choices=("hunks", "sctp", "observer", "license-text"), required=True)
+    parser.add_argument("--scope", choices=("hunks", "sctp", "observer", "observer-detail", "license-text"), required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
@@ -339,7 +373,16 @@ def main():
     except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
         report = {"retrieval_errors": {args.scope: str(error)[:160]}, "vendor_approved": False}
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(report, sort_keys=True))
+    if args.scope == "observer-detail":
+        print(json.dumps({
+            "scope": args.scope, "retrieval_errors": report.get("retrieval_errors"),
+            "rows": [{key: value for key, value in row.items()
+                      if key not in ("complete_upstream_fix_delta", "complete_later_delta", "hunks")}
+                     for row in report.get("rows", [])],
+            "vendor_approved": False,
+        }, sort_keys=True))
+    else:
+        print(json.dumps(report, sort_keys=True))
     return int(bool(report.get("retrieval_errors")))
 
 

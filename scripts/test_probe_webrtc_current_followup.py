@@ -11,6 +11,8 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("hunks")), 18)
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("sctp")), 14)
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("observer")), 58)
+        self.assertEqual(sum(len(x[-1]) for x in probe.tasks("observer-detail")), 7)
+        self.assertTrue(all(x[-1] == ("M160",) for x in probe.tasks("observer-detail")))
         self.assertEqual(sum(x[3] == probe.OBSERVER_ADDED for x in probe.tasks("observer")), 1)
         with self.assertRaises(ValueError):
             probe.tasks("unknown")
@@ -64,6 +66,33 @@ class FollowupTests(unittest.TestCase):
         added = [row for row in report["rows"] if row["path"] == probe.OBSERVER_ADDED]
         self.assertTrue(all(row["source_present"]["before"] is False for row in added))
         self.assertTrue(all(row["source_sha256"]["before"] is None for row in added))
+
+    def test_complete_detail_has_no_silent_truncation(self):
+        import hashlib
+        before = "old\n"
+        after = "fixed\n"
+        actual = after + ("later change " * 1200) + "\n"
+        self.assertTrue(probe.review_hunks(before, after, actual)["later_diff_truncated"])
+        result = probe.complete_delta(after, actual, "fix", "candidate")
+        self.assertIn("later change " * 1200, result["text"])
+        self.assertGreater(result["bytes"], 12000)
+        self.assertEqual(result["sha256"], hashlib.sha256(result["text"].encode()).hexdigest())
+        with patch.object(probe, "DETAIL_DIFF_BYTES", 100):
+            with self.assertRaisesRegex(ValueError, "byte bound"):
+                probe.complete_delta(after, actual, "fix", "candidate")
+
+    def test_observer_detail_archives_both_deltas(self):
+        report = probe.collect("observer-detail", fetch=lambda revision, path: revision + "\n")
+        self.assertEqual(len(report["rows"]), 7)
+        self.assertEqual(report["retrieval_errors"], {})
+        self.assertFalse(report["concurrency_proof"])
+        self.assertTrue(all("complete_upstream_fix_delta" in row
+                            and "complete_later_delta" in row
+                            and "later_diff_truncated" not in row for row in report["rows"]))
+        with patch.object(probe, "DETAIL_DIFF_BYTES", 1):
+            failed = probe.collect("observer-detail", fetch=lambda revision, path: revision + "\n")
+            self.assertEqual(len(failed["retrieval_errors"]), 7)
+            self.assertFalse(failed["vendor_approved"])
 
     def test_retained_window(self):
         before = "a\nb\nc\nold\nd\ne\nf\nz\n"

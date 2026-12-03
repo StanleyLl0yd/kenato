@@ -59,6 +59,52 @@ class ShiguredoD8ResearchTests(unittest.TestCase):
                 with mock.patch.object(d8, "NOTICE_BYTES", len(data)):
                     d8.include_reviewed_notice_asset(root / "wrong", candidate)
 
+    def test_current_notice_profile_does_not_replace_historical_pin(self):
+        import hashlib
+        import io
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            notice = b"synthetic current NOTICE"
+            digest = hashlib.sha256(notice).hexdigest()
+            elf = b"E" * 128
+            native_digest = hashlib.sha256(elf).hexdigest()
+            aar = root / "current.aar"
+            aab = root / "current.aab"
+            apks = root / "current.apks"
+            with zipfile.ZipFile(aar, "w") as archive:
+                archive.writestr("META-INF/NOTICE", notice)
+            with zipfile.ZipFile(aab, "w") as archive:
+                archive.writestr(d8.AAB_JNI_ENTRY, elf)
+                archive.writestr("base/dex/classes.dex", b"dex")
+                archive.writestr(d8.AAB_NOTICE_ENTRY, notice)
+            encoded = io.BytesIO()
+            with zipfile.ZipFile(encoded, "w") as apk:
+                apk.writestr("lib/arm64-v8a/libjingle_peerconnection_so.so", elf)
+                apk.writestr("classes.dex", b"dex")
+                apk.writestr("assets/legal/NOTICE", notice)
+            with zipfile.ZipFile(apks, "w") as archive:
+                archive.writestr("splits/base.apk", encoded.getvalue())
+            with mock.patch.object(d8, "CURRENT_NOTICE_BYTES", len(notice)), mock.patch.object(
+                    d8, "CURRENT_NOTICE_SHA256", digest):
+                d8.include_reviewed_notice_asset(root / "current", aar, notice_profile="m159-m160")
+                self.assertEqual((root / "current" / d8.NOTICE_ASSET).read_bytes(), notice)
+                self.assertEqual(d8.inspect_arm64_bundle(
+                    aab, expected_native_sha256=native_digest, notice_profile="m159-m160"
+                )["verified_notice_aab_sha256"], digest)
+                self.assertEqual(d8.inspect_device_apk_set(
+                    apks, sdk=34, expected_native_sha256=native_digest, notice_profile="m159-m160"
+                )["verified_notice_sha256"], digest)
+                for profile in ("m157.4", "unknown"):
+                    with self.assertRaises(d8.D8ResearchError):
+                        d8.include_reviewed_notice_asset(root / "wrong", aar, notice_profile=profile)
+                    with self.assertRaises(d8.D8ResearchError):
+                        d8.inspect_arm64_bundle(aab, notice_profile=profile)
+                    with self.assertRaises(d8.D8ResearchError):
+                        d8.inspect_device_apk_set(apks, sdk=34, notice_profile=profile)
+                with self.assertRaises(d8.D8ResearchError):
+                    d8.inspect_device_apk_set(apks, sdk=34, expected_native_sha256="0" * 64,
+                                              notice_profile="m159-m160")
+
     def test_explicit_notice_rejects_missing_archive_member(self):
         with tempfile.TemporaryDirectory() as temp:
             vendor = Path(temp) / "vendor.aar"

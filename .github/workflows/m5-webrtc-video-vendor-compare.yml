@@ -57,10 +57,18 @@ jobs:
         run: >
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
-      - name: Inspect exact SHA-pinned original full AARs and compile separate disposable ARM64 APKs
+      - name: Download and verify exact official bundletool 1.18.3
+        run: |
+          curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 --max-time 100 --max-filesize 40000000 \
+            --output /tmp/kenato-bundletool-1.18.3.jar \
+            https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
+          echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  /tmp/kenato-bundletool-1.18.3.jar" | sha256sum -c -
+      - name: Inspect exact pinned AARs and test current NOTICE delivery without JNI
         run: >
           python3 scripts/compare_webrtc_video_vendors.py
-          --candidate-set current --gradlew ./gradlew --output /tmp/kenato-m5-video-vendor-compare.json
+          --candidate-set current --gradlew ./gradlew
+          --bundletool /tmp/kenato-bundletool-1.18.3.jar
+          --output /tmp/kenato-m5-video-vendor-compare.json
       - name: Archive bounded JSON evidence only, never publisher AAR or APK
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -89,6 +89,58 @@ class VideoCompareTests(unittest.TestCase):
             self.assertFalse(report["candidate_failures"])
             self.assertFalse(report["vendor_approved"])
 
+    def test_current_notice_apk_requires_exact_asset_and_unchanged_inventory(self):
+        size, digest = target.d8.notice_identity("m159-m160")
+        native = "1" * 64
+        baseline = {"native_jni_sha256": native, "dex_count": 1,
+                    "native_apk_paths": ["lib/arm64-v8a/libjingle_peerconnection_so.so"]}
+        record = {**baseline, "notice_files_in_disposable_apk": [
+            {"path": "assets/legal/NOTICE", "bytes": size, "sha256": digest}
+        ]}
+        target.require_current_notice_apk(record, baseline, native)
+        for altered in (
+            {**record, "native_jni_sha256": "0" * 64},
+            {**record, "dex_count": 2},
+            {**record, "notice_files_in_disposable_apk": []},
+            {**record, "notice_files_in_disposable_apk": [
+                {"path": "assets/legal/NOTICE", "bytes": size, "sha256": "0" * 64}
+            ]},
+            {**record, "notice_files_in_disposable_apk": [
+                {"path": "META-INF/NOTICE", "bytes": size, "sha256": digest}
+            ]},
+        ):
+            with self.assertRaises(target.CompareError):
+                target.require_current_notice_apk(altered, baseline, native)
+
+    def test_current_notice_delivery_only_selects_two_pinned_vendors(self):
+        from pathlib import Path
+        native = "1" * 64
+        def download(url, destination, *, max_bytes):
+            return next((digest, size) for candidate_url, digest, size
+                        in target.CURRENT_VENDORS.values() if candidate_url == url)
+        builder = mock.Mock(return_value={"native_jni_sha256": native})
+        notice = mock.Mock(return_value={"vendor_approved": False})
+        with mock.patch.object(target.d8, "verify_pinned_bundletool"), mock.patch.object(
+                target, "analyze", side_effect=lambda *a, **k: {"arm64_native_sha256": native}):
+            report = target.collect(Path("gradlew"), candidate_set="current",
+                                    bundletool=Path("bundletool.jar"), downloader=download,
+                                    builder=builder, notice_builder=notice)
+        self.assertEqual(builder.call_count, 4)
+        self.assertEqual({call.args[0] for call in notice.call_args_list}, target.CURRENT_NOTICE_VENDORS)
+        self.assertEqual({key for key, row in report["candidates"].items()
+                          if "current_notice_delivery" in row}, target.CURRENT_NOTICE_VENDORS)
+        self.assertFalse(report["candidate_failures"])
+
+    def test_unverified_bundletool_stops_before_download(self):
+        from pathlib import Path
+        download = mock.Mock()
+        with mock.patch.object(target.d8, "verify_pinned_bundletool",
+                               side_effect=target.d8.D8ResearchError("wrong digest")):
+            with self.assertRaises(target.d8.D8ResearchError):
+                target.collect(Path("gradlew"), candidate_set="current",
+                               bundletool=Path("bad.jar"), downloader=download)
+        download.assert_not_called()
+
     def test_unknown_candidate_set_fails_before_download(self):
         download = mock.Mock()
         with self.assertRaises(target.CompareError):

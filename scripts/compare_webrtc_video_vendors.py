@@ -16,7 +16,6 @@ from pathlib import Path
 import collect_webrtc_candidate_evidence as evidence
 import probe_shiguredo_m157 as shiguredo
 import probe_shiguredo_m157_d8 as d8
-import probe_webrtc_agp as agp
 import probe_webrtc_native_elf as native
 
 HISTORICAL_VENDORS = {
@@ -54,6 +53,7 @@ CURRENT_VENDORS = {
         49182999,
     ),
 }
+CURRENT_NOTICE_VENDORS = frozenset(("shiguredo_m160_8195_0_0", "shiguredo_m159_8154_0_0"))
 CANDIDATE_SETS = {"historical": HISTORICAL_VENDORS, "current": CURRENT_VENDORS}
 VENDORS = {**HISTORICAL_VENDORS, **CURRENT_VENDORS}
 
@@ -195,12 +195,7 @@ def bounded_gradle_diagnostic(output: str | None) -> str:
 
 def build_disposable_video_api(wrapper: Path, aar: Path, root: Path,
                                *, runner=subprocess.run) -> dict:
-    agp.write_disposable_app(root, aar)
-    gradle = root / "app/build.gradle"
-    value = gradle.read_text(encoding="utf-8")
-    if value.count(d8.DEFAULT_ABIS) != 1:
-        raise CompareError("Disposable ABI template changed")
-    gradle.write_text(value.replace(d8.DEFAULT_ABIS, d8.RESEARCH_ABIS), encoding="utf-8")
+    d8.write_arm64_probe(root, aar)
     java = root / "app/src/main/java/org/kenato/research/Probe.java"
     java.write_text(
         "package org.kenato.research;\n"
@@ -248,11 +243,76 @@ def build_disposable_video_api(wrapper: Path, aar: Path, root: Path,
     record["codec_executed"] = False
     return record
 
+def require_current_notice_apk(record: dict, baseline: dict, native_sha: str) -> None:
+    size, digest = d8.notice_identity("m159-m160")
+    if record["notice_files_in_disposable_apk"] != [
+        {"path": "assets/legal/NOTICE", "bytes": size, "sha256": digest}
+    ]:
+        raise CompareError("Exact current publisher NOTICE not delivered in APK")
+    if (record["native_jni_sha256"] != native_sha
+            or baseline["native_jni_sha256"] != native_sha
+            or record["native_apk_paths"] != baseline["native_apk_paths"]
+            or record["dex_count"] != baseline["dex_count"]):
+        raise CompareError("Current NOTICE packaging changed native or DEX inventory")
+
+
+def verify_current_notice_delivery(label: str, wrapper: Path, aar: Path, root: Path,
+                                   baseline: dict, native_sha: str, bundletool: Path,
+                                   *, runner=subprocess.run) -> dict:
+    if label not in CURRENT_NOTICE_VENDORS:
+        raise CompareError("Unreviewed current NOTICE candidate")
+    verify_pinned(label, hashlib.sha256(aar.read_bytes()).hexdigest(), aar.stat().st_size)
+    d8.verify_pinned_bundletool(bundletool)
+    if baseline["native_jni_sha256"] != native_sha:
+        raise CompareError("Baseline APK JNI does not match pinned AAR")
+    d8.include_reviewed_notice_asset(root, aar, notice_profile="m159-m160")
+    try:
+        result = runner(
+            [str(wrapper.resolve()), "--no-daemon", ":app:assembleDebug", ":app:bundleDebug"],
+            cwd=root, check=False, timeout=540, capture_output=True, text=True,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise CompareError("Current NOTICE packaging timed out") from error
+    if result.returncode:
+        for stream, output in (("stdout", result.stdout), ("stderr", result.stderr)):
+            print("NOTICE Gradle " + stream + " (bounded diagnostic):")
+            print(bounded_gradle_diagnostic(output))
+        raise CompareError("Current NOTICE disposable build failed")
+    apk = d8.inspect_arm64_apk(root / "app/build/outputs/apk/debug/app-debug.apk",
+                              expected_native_sha256=native_sha)
+    require_current_notice_apk(apk, baseline, native_sha)
+    bundle_path = root / "app/build/outputs/bundle/debug/app-debug.aab"
+    bundle = d8.inspect_arm64_bundle(bundle_path, expected_native_sha256=native_sha,
+                                     notice_profile="m159-m160")
+    if ([name.removeprefix("base/") for name in bundle["native_aab_paths"]]
+            != apk["native_apk_paths"] or bundle["dex_count"] != apk["dex_count"]):
+        raise CompareError("Current APK and AAB JNI/DEX inventories differ")
+    splits = d8.inspect_device_delivery(bundle_path, tool=bundletool, root=root,
+                                        expected_native_sha256=native_sha,
+                                        notice_profile="m159-m160", runner=runner)
+    return {
+        "status": "EXACT_NOTICE_AND_ELF_DELIVERY_PASS_NOT_APPROVAL",
+        "candidate": label, "aar_sha256": VENDORS[label][1],
+        "notice_profile": "m159-m160",
+        "baseline_notice_files": baseline["notice_files_in_disposable_apk"],
+        "explicit_notice_apk": apk, "explicit_notice_aab": bundle,
+        "device_targeted_apk_sets": splits, "license_clearance": False,
+        "legal_ui_verified": False, "native_source_attested": False,
+        "physical_device_tested": False, "vendor_approved": False,
+    }
+
+
 def collect(gradlew: Path | None, *, candidate_set: str = "historical",
+            bundletool: Path | None = None,
             downloader=evidence.download_snapshot, scanner=native.scan_elf,
-            builder=build_disposable_video_api) -> dict:
+            builder=build_disposable_video_api,
+            notice_builder=verify_current_notice_delivery) -> dict:
     if candidate_set not in CANDIDATE_SETS:
         raise CompareError("Unreviewed candidate set")
+    if bundletool is not None:
+        if candidate_set != "current" or gradlew is None:
+            raise CompareError("Current NOTICE delivery requires current candidates and Gradle")
+        d8.verify_pinned_bundletool(bundletool)
     report = {
         "status": "STATIC_RESEARCH_ONLY_NOT_VENDOR_APPROVAL",
         "baseline": "ARM64 Android API26+ / host JDK25 / Android AGP9.4 when build enabled",
@@ -273,9 +333,16 @@ def collect(gradlew: Path | None, *, candidate_set: str = "historical",
                 info = analyze(label, path, scanner=scanner)
                 report["candidates"][label] = info
                 if gradlew is not None:
-                    info["disposable_arm64_video_api_compile"] = builder(
-                        gradlew, path, Path(temp) / (label + "-app")
-                    )
+                    root = Path(temp) / (label + "-app")
+                    baseline = builder(gradlew, path, root)
+                    if baseline["native_jni_sha256"] != info["arm64_native_sha256"]:
+                        raise CompareError("Disposable APK JNI does not match pinned AAR")
+                    info["disposable_arm64_video_api_compile"] = baseline
+                    if bundletool is not None and label in CURRENT_NOTICE_VENDORS:
+                        info["current_notice_delivery"] = notice_builder(
+                            label, gradlew, path, root, baseline,
+                            info["arm64_native_sha256"], bundletool
+                        )
             except (CompareError, OSError, ValueError, zipfile.BadZipFile,
                     evidence.EvidenceError, evidence.audit.AarAuditError,
                     native.NativeProbeError, subprocess.SubprocessError) as error:
@@ -291,11 +358,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gradlew", type=Path)
+    parser.add_argument("--bundletool", type=Path)
     parser.add_argument("--candidate-set", choices=tuple(CANDIDATE_SETS),
                         default="historical")
     args = parser.parse_args()
     try:
-        report = collect(args.gradlew, candidate_set=args.candidate_set)
+        report = collect(args.gradlew, candidate_set=args.candidate_set,
+                         bundletool=args.bundletool)
         code = int(bool(report["candidate_failures"]))
     except (CompareError, OSError, ValueError, zipfile.BadZipFile,
             evidence.EvidenceError, evidence.audit.AarAuditError,
@@ -315,6 +384,8 @@ def main() -> int:
         print(name, "video API classes", details["required_video_api_all_present"],
               "16KiB ELF", details["arm64_pt_load_all_16k"],
               "ARM64 ELF bytes", details["native_library_bytes_by_abi"].get("arm64-v8a"))
+        if "current_notice_delivery" in details:
+            print(name, "NOTICE delivery:", details["current_notice_delivery"]["status"])
     for name, failure in report.get("candidate_failures", {}).items():
         print(name, "probe failure:", failure["error_type"], failure["error"])
     if code and "error_type" in report:

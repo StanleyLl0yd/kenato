@@ -46,6 +46,8 @@ def write_arm64_probe(root: Path, vendor_aar: Path) -> None:
 
 NOTICE_SHA256 = "e5e1a734e1f1e73a0526a4f6ab857f26c4657eb5a70c4f4bc05c20c5444e1ec9"
 NOTICE_BYTES = 214353
+CURRENT_NOTICE_SHA256 = "5a1e540270fef7b87844cc78d198025f9943f1d46bb5f356cd79cf158a7c0ef1"
+CURRENT_NOTICE_BYTES = 202764
 NOTICE_ASSET = "app/src/main/assets/legal/NOTICE"
 AAB_NOTICE_ENTRY = "base/assets/legal/NOTICE"
 AAB_JNI_ENTRY = "base/lib/arm64-v8a/libjingle_peerconnection_so.so"
@@ -57,17 +59,30 @@ MAX_NATIVE_ELF_BYTES = 24 * 1024 * 1024
 DEVICE_SDKS = (29, 34)
 
 
-def include_reviewed_notice_asset(root: Path, aar: Path) -> None:
+def notice_identity(profile: str) -> tuple[int, str]:
+    if profile == "m157.4":
+        return NOTICE_BYTES, NOTICE_SHA256
+    if profile == "m159-m160":
+        return CURRENT_NOTICE_BYTES, CURRENT_NOTICE_SHA256
+    raise D8ResearchError("Unreviewed NOTICE profile")
+
+
+def include_reviewed_notice_asset(root: Path, aar: Path, *,
+                                  notice_profile: str = "m157.4") -> None:
     """Place exact publisher NOTICE in a disposable app, never production."""
+    expected_size, expected_sha = notice_identity(notice_profile)
     try:
         with zipfile.ZipFile(aar) as archive:
+            if archive.namelist().count("META-INF/NOTICE") != 1:
+                raise D8ResearchError("Missing or duplicate publisher NOTICE")
             entry = archive.getinfo("META-INF/NOTICE")
-            if entry.file_size != NOTICE_BYTES:
+            if entry.file_size != expected_size:
                 raise D8ResearchError("Unexpected third-party NOTICE size")
-            notice = archive.read(entry)
+            with archive.open(entry) as stream:
+                notice = stream.read(expected_size + 1)
     except (zipfile.BadZipFile, KeyError) as error:
         raise D8ResearchError("Missing or invalid verified publisher NOTICE") from error
-    if len(notice) != NOTICE_BYTES or hashlib.sha256(notice).hexdigest() != NOTICE_SHA256:
+    if len(notice) != expected_size or hashlib.sha256(notice).hexdigest() != expected_sha:
         raise D8ResearchError("Publisher NOTICE SHA-256 changed")
     target = root / NOTICE_ASSET
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -156,8 +171,10 @@ def inspect_arm64_apk(path: Path, *, expected_native_sha256: str | None = None) 
 
 
 
-def inspect_arm64_bundle(path: Path, *, expected_native_sha256: str | None = None) -> dict:
+def inspect_arm64_bundle(path: Path, *, expected_native_sha256: str | None = None,
+                         notice_profile: str = "m157.4") -> dict:
     """Inspect an isolated Android App Bundle; no bundletool execution or APK publication."""
+    expected_size, expected_sha = notice_identity(notice_profile)
     if not path.is_file() or path.stat().st_size > agp.MAX_APK:
         raise D8ResearchError("Missing or oversized disposable AAB")
     try:
@@ -184,11 +201,11 @@ def inspect_arm64_bundle(path: Path, *, expected_native_sha256: str | None = Non
             if AAB_NOTICE_ENTRY not in names:
                 raise D8ResearchError("Publisher NOTICE missing from disposable AAB")
             notice_info = archive.getinfo(AAB_NOTICE_ENTRY)
-            if notice_info.file_size != NOTICE_BYTES:
+            if notice_info.file_size != expected_size:
                 raise D8ResearchError("Publisher NOTICE AAB length mismatch")
             with archive.open(notice_info) as stream:
-                notice = stream.read(NOTICE_BYTES + 1)
-            if len(notice) != NOTICE_BYTES or hashlib.sha256(notice).hexdigest() != NOTICE_SHA256:
+                notice = stream.read(expected_size + 1)
+            if len(notice) != expected_size or hashlib.sha256(notice).hexdigest() != expected_sha:
                 raise D8ResearchError("Publisher NOTICE AAB SHA-256 mismatch")
     except (zipfile.BadZipFile, OSError, RuntimeError) as error:
         raise D8ResearchError("Invalid disposable AAB archive") from error
@@ -197,7 +214,7 @@ def inspect_arm64_bundle(path: Path, *, expected_native_sha256: str | None = Non
         "native_jni_sha256": native_sha,
         "dex_count": len(dex),
         "verified_notice_aab_path": AAB_NOTICE_ENTRY,
-        "verified_notice_aab_sha256": NOTICE_SHA256,
+        "verified_notice_aab_sha256": expected_sha,
         "aab_bytes": path.stat().st_size,
         "vendor_approved": False,
         "JNI_executed": False,
@@ -216,8 +233,10 @@ def verify_pinned_bundletool(jar: Path) -> None:
 
 
 def inspect_device_apk_set(path: Path, *, sdk: int,
-                           expected_native_sha256: str | None = None) -> dict:
+                           expected_native_sha256: str | None = None,
+                           notice_profile: str = "m157.4") -> dict:
     """Validate actual device-targeted bundletool split APK payloads, without installation."""
+    expected_size, expected_sha = notice_identity(notice_profile)
     if sdk not in DEVICE_SDKS:
         raise D8ResearchError("Unreviewed Android API profile")
     if not path.is_file() or path.stat().st_size > MAX_APK_SET_BYTES:
@@ -276,7 +295,7 @@ def inspect_device_apk_set(path: Path, *, sdk: int,
         raise D8ResearchError("Split APK JNI does not match exact pinned AAR ELF")
     if dex_count < 1:
         raise D8ResearchError("Device-targeted APK set has no DEX")
-    if notices != [("assets/legal/NOTICE", NOTICE_BYTES, NOTICE_SHA256)]:
+    if notices != [("assets/legal/NOTICE", expected_size, expected_sha)]:
         raise D8ResearchError("Exact publisher NOTICE not delivered in split APKs")
     return {
         "status": "DEVICE_TARGETED_SPLIT_CONTENT_PASS_NOT_RUNTIME_APPROVAL",
@@ -284,7 +303,7 @@ def inspect_device_apk_set(path: Path, *, sdk: int,
         "device_abi": RESEARCH_ABI,
         "split_apk_count": len(apk_names),
         "verified_notice_apk_path": "assets/legal/NOTICE",
-        "verified_notice_sha256": NOTICE_SHA256,
+        "verified_notice_sha256": expected_sha,
         "native_lib_paths": sorted(natives),
         "native_jni_sha256": native_shas[0],
         "dex_count": dex_count,
@@ -296,7 +315,9 @@ def inspect_device_apk_set(path: Path, *, sdk: int,
 
 def inspect_device_delivery(bundle: Path, *, tool: Path, root: Path,
                             expected_native_sha256: str,
+                            notice_profile: str = "m157.4",
                             runner=subprocess.run) -> list[dict]:
+    notice_identity(notice_profile)
     verify_pinned_bundletool(tool)
     reports = []
     for sdk in DEVICE_SDKS:
@@ -321,7 +342,8 @@ def inspect_device_delivery(bundle: Path, *, tool: Path, root: Path,
         if completed.returncode != 0:
             raise D8ResearchError("Pinned bundletool failed for SDK " + str(sdk))
         reports.append(inspect_device_apk_set(
-            output, sdk=sdk, expected_native_sha256=expected_native_sha256
+            output, sdk=sdk, expected_native_sha256=expected_native_sha256,
+            notice_profile=notice_profile
         ))
     return reports
 
