@@ -12,6 +12,8 @@ class FollowupTests(unittest.TestCase):
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("sctp")), 14)
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("observer")), 58)
         self.assertEqual(sum(len(x[-1]) for x in probe.tasks("observer-detail")), 7)
+        self.assertEqual(sum(len(x[-1]) for x in probe.tasks("teardown")), 20)
+        self.assertTrue(all(x[-1] == ("M160",) for x in probe.tasks("teardown")))
         self.assertTrue(all(x[-1] == ("M160",) for x in probe.tasks("observer-detail")))
         self.assertEqual(sum(x[3] == probe.OBSERVER_ADDED for x in probe.tasks("observer")), 1)
         with self.assertRaises(ValueError):
@@ -93,6 +95,43 @@ class FollowupTests(unittest.TestCase):
             failed = probe.collect("observer-detail", fetch=lambda revision, path: revision + "\n")
             self.assertEqual(len(failed["retrieval_errors"]), 7)
             self.assertFalse(failed["vendor_approved"])
+
+    def test_teardown_exact_scope_and_snapshots(self):
+        import hashlib
+        revision = probe.prior.CANDIDATES["M160"]
+        report = probe.collect("teardown", fetch=lambda rev, path: rev + "\n" + path + "\n")
+        expected = {x[3] for x in probe.tasks("teardown")} | set(probe.TEARDOWN_CONTEXT)
+        self.assertEqual(len(report["rows"]), 20)
+        self.assertEqual(report["retrieval_errors"], {})
+        self.assertEqual(set(report["source_snapshots"]), expected)
+        self.assertEqual(report["source_snapshot_count"], len(expected))
+        for path, row in report["source_snapshots"].items():
+            encoded = row["text"].encode("utf-8")
+            self.assertEqual(row["revision"], revision)
+            self.assertEqual(row["bytes"], len(encoded))
+            self.assertEqual(row["sha256"], hashlib.sha256(encoded).hexdigest())
+            self.assertIn((revision, path), probe.allowed_requests())
+        self.assertNotIn((probe.prior.CANDIDATES["M159"], probe.TEARDOWN_CONTEXT[0]),
+                         probe.allowed_requests())
+        self.assertTrue(all("complete_upstream_fix_delta" in row
+                            and "complete_later_delta" in row for row in report["rows"]))
+        for key in ("native_cve_clearance", "concurrency_proof", "upstream_tests_executed",
+                    "producer_patch_application_verified", "vendor_approved"):
+            self.assertFalse(report[key])
+
+    def test_teardown_missing_and_oversized_context(self):
+        def fetch(rev, path):
+            if path == probe.TEARDOWN_CONTEXT[0]:
+                raise ValueError("Missing context")
+            return rev + "\n"
+        report = probe.collect("teardown", fetch=fetch)
+        self.assertTrue(report["retrieval_errors"])
+        self.assertNotIn(probe.TEARDOWN_CONTEXT[0], report["source_snapshots"])
+        with patch.object(probe, "TEARDOWN_SOURCE_BYTES", 1):
+            report = probe.collect("teardown", fetch=lambda rev, path: rev + "\n")
+            self.assertIn("teardown/source_snapshots", report["retrieval_errors"])
+            self.assertEqual(report["source_snapshots"], {})
+            self.assertFalse(report["vendor_approved"])
 
     def test_retained_window(self):
         before = "a\nb\nc\nold\nd\ne\nf\nz\n"

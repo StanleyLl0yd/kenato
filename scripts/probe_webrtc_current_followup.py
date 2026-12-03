@@ -55,6 +55,28 @@ OBSERVER_DETAIL = {
     ("observer_close_release", "pc/sdp_offer_answer.h"),
     ("observer_close_release", "pc/test/mock_peer_connection_internal.h"),
 }
+TEARDOWN_SERIES = (
+    ("batcher_thread_shutdown", "cbb1563acf067943d2205ed46f55aa7417eb7179",
+     "bb4170df2e7fbff9e55745d7110b419f6f1ba4ba",
+     ("pc/BUILD.gn", "pc/proxy.h", "pc/proxy_unittest.cc",
+      "pc/scoped_operations_batcher.cc", "pc/scoped_operations_batcher_unittest.cc")),
+    ("batcher_error_finalizer", "454ceb5e242aaae5ace6b3fdf217290aaea88e4b",
+     "d2b0fd523642260d445c236bf87c65718f6c72d9",
+     ("pc/jsep_transport_controller.cc", "pc/peer_connection.cc", "pc/rtp_sender.cc",
+      "pc/rtp_transceiver.cc", "pc/scoped_operations_batcher.cc",
+      "pc/scoped_operations_batcher.h", "pc/scoped_operations_batcher_unittest.cc")),
+    ("single_channel_teardown", "d760c00893c4bcf2c713014869483742c2ab0258",
+     "a54fe1bbd94b8b0ec04a2a0ce9a6ddfc6f633f5b",
+     ("pc/peer_connection.cc", "pc/peer_connection.h", "pc/rtc_stats_collector_unittest.cc",
+      "pc/rtp_transceiver.cc", "pc/rtp_transceiver.h", "pc/rtp_transceiver_unittest.cc",
+      "pc/sdp_offer_answer.cc", "pc/sdp_offer_answer.h")),
+)
+TEARDOWN_CONTEXT = (
+    "pc/channel.cc", "pc/channel.h", "pc/audio_rtp_receiver.cc",
+    "pc/video_rtp_receiver.cc", "rtc_base/task_utils/pending_task_safety_flag.h",
+    "rtc_base/task_utils/pending_task_safety_flag.cc",
+)
+TEARDOWN_SOURCE_BYTES = 4 * 1024 * 1024
 DETAIL_DIFF_BYTES = 512 * 1024
 # Only previously divergent paths; exact postimages need not be fetched again.
 DIVERGENCES = {
@@ -72,6 +94,9 @@ DIVERGENCES = {
 
 
 def tasks(scope):
+    if scope == "teardown":
+        return [(name, before, after, path, ("M160",))
+                for name, before, after, paths in TEARDOWN_SERIES for path in paths]
     if scope == "observer-detail":
         return [(name, before, after, path, ("M160",))
                 for name, before, after, paths in OBSERVER_SERIES for path in paths
@@ -90,9 +115,10 @@ def tasks(scope):
 
 
 def allowed_requests():
-    return {(rev, path) for scope in ("hunks", "sctp", "observer")
-            for _, before, after, path, labels in tasks(scope)
-            for rev in (before, after, *(prior.CANDIDATES[x] for x in labels))}
+    return ({(rev, path) for scope in ("hunks", "sctp", "observer", "teardown")
+             for _, before, after, path, labels in tasks(scope)
+             for rev in (before, after, *(prior.CANDIDATES[x] for x in labels))}
+            | {(prior.CANDIDATES["M160"], path) for path in TEARDOWN_CONTEXT})
 
 
 def bounded_get(url):
@@ -221,6 +247,8 @@ def collect(scope, fetch=retrieve):
     items = tasks(scope)
     keys = {(rev, path) for _, before, after, path, labels in items
             for rev in (before, after, *(prior.CANDIDATES[x] for x in labels))}
+    if scope == "teardown":
+        keys.update((prior.CANDIDATES["M160"], path) for path in TEARDOWN_CONTEXT)
     texts, errors = {}, {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         futures = {pool.submit(fetch, *key): key for key in sorted(keys)}
@@ -241,14 +269,14 @@ def collect(scope, fetch=retrieve):
                 inputs = tuple(texts.get((rev, path)) for rev in (before, after, revision))
                 reviewer = review_added_file if path == OBSERVER_ADDED else review_hunks
                 result = reviewer(*inputs)
-                if scope == "observer-detail":
+                if scope in ("observer-detail", "teardown"):
                     result["complete_upstream_fix_delta"] = complete_delta(
                         inputs[0], inputs[1], "parent", "fix")
                     result["complete_later_delta"] = complete_delta(
                         inputs[1], inputs[2], "fix", "candidate")
                     result.pop("later_diff", None)
                     result.pop("later_diff_truncated", None)
-                if scope in ("observer", "observer-detail"):
+                if scope in ("observer", "observer-detail", "teardown"):
                     result["source_sha256"] = {
                         name: hashlib.sha256(value.encode()).hexdigest() if value else None
                         for name, value in zip(("before", "after", "candidate"), inputs)}
@@ -264,10 +292,28 @@ def collect(scope, fetch=retrieve):
                          "revision": revision, **result})
     report = {"scope": scope, "rows": rows, "retrieval_errors": errors,
               "native_cve_clearance": False, "vendor_approved": False}
-    if scope in ("observer", "observer-detail"):
+    if scope in ("observer", "observer-detail", "teardown"):
         report["concurrency_proof"] = False
         report["upstream_tests_executed"] = False
         report["producer_patch_application_verified"] = False
+    if scope == "teardown":
+        revision = prior.CANDIDATES["M160"]
+        snapshots = {}
+        total = 0
+        for rev, path in sorted(keys):
+            if rev != revision or (rev, path) not in texts:
+                continue
+            source = texts[rev, path]
+            encoded = source.encode("utf-8")
+            total += len(encoded)
+            if total > TEARDOWN_SOURCE_BYTES:
+                errors["teardown/source_snapshots"] = "Source snapshot byte bound exceeded"
+                snapshots = {}
+                break
+            snapshots[path] = {"revision": revision, "text": source, "bytes": len(encoded),
+                               "sha256": hashlib.sha256(encoded).hexdigest()}
+        report["source_snapshots"] = snapshots
+        report["source_snapshot_count"] = len(snapshots)
     if scope == "sctp":
         report["lifecycle_markers"] = {}
         for label, rev in prior.CANDIDATES.items():
@@ -365,7 +411,7 @@ def collect_notice():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scope", choices=("hunks", "sctp", "observer", "observer-detail", "license-text"), required=True)
+    parser.add_argument("--scope", choices=("hunks", "sctp", "observer", "observer-detail", "teardown", "license-text"), required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
@@ -373,12 +419,13 @@ def main():
     except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
         report = {"retrieval_errors": {args.scope: str(error)[:160]}, "vendor_approved": False}
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    if args.scope == "observer-detail":
+    if args.scope in ("observer-detail", "teardown"):
         print(json.dumps({
             "scope": args.scope, "retrieval_errors": report.get("retrieval_errors"),
             "rows": [{key: value for key, value in row.items()
                       if key not in ("complete_upstream_fix_delta", "complete_later_delta", "hunks")}
                      for row in report.get("rows", [])],
+            "source_snapshot_count": report.get("source_snapshot_count"),
             "vendor_approved": False,
         }, sort_keys=True))
     else:
