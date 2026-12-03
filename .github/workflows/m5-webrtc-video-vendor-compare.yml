@@ -18,7 +18,7 @@ permissions: {}
 
 jobs:
   compare-full-arm64-video:
-    name: Pin both full WebRTC AARs and compile video Java API without JNI
+    name: Pin current full WebRTC AARs and compile video Java API without JNI
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     permissions:
@@ -58,12 +58,12 @@ jobs:
       - name: Inspect exact SHA-pinned original full AARs and compile separate disposable ARM64 APKs
         run: >
           python3 scripts/compare_webrtc_video_vendors.py
-          --gradlew ./gradlew --output /tmp/kenato-m5-video-vendor-compare.json
+          --candidate-set current --gradlew ./gradlew --output /tmp/kenato-m5-video-vendor-compare.json
       - name: Archive bounded JSON evidence only, never publisher AAR or APK
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: m5-arm64-two-vendor-video-compare-json-only
+          name: m5-arm64-current-vendor-video-compare-json-only
           path: /tmp/kenato-m5-video-vendor-compare.json
           retention-days: 7
           if-no-files-found: ignore

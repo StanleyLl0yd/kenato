@@ -52,10 +52,52 @@ class VideoCompareTests(unittest.TestCase):
     def test_no_implicit_execution_or_approval(self):
         report = target.video_class_inventory(self.jar(("VideoTrack",)))
         self.assertTrue(report["java_api_presence_is_not_video_codec_availability"])
-        self.assertEqual(set(target.VENDORS), {
+        self.assertEqual(set(target.HISTORICAL_VENDORS), {
             "shiguredo_m157_8103_4_0", "webrtc_sdk_v150_7871_04_full"
         })
         self.assertNotIn("stripped", " ".join(url for url, _, _ in target.VENDORS.values()))
+
+    def test_candidate_sets_preserve_history(self):
+        self.assertEqual(set(target.CURRENT_VENDORS), {
+            "shiguredo_m160_8195_0_0", "shiguredo_m159_8154_0_0",
+            "getstream_m156_0_7_full", "webrtc_sdk_v150_7871_09_full",
+        })
+        self.assertFalse(set(target.CURRENT_VENDORS) & set(target.HISTORICAL_VENDORS))
+        self.assertEqual(len(target.VENDORS), 6)
+        for group, expected in target.CANDIDATE_SETS.items():
+            calls = []
+            def download(url, destination, *, max_bytes):
+                calls.append(url)
+                return next((digest, size) for candidate_url, digest, size in expected.values()
+                            if candidate_url == url)
+            with mock.patch.object(target, "analyze", return_value={"vendor_approved": False}):
+                report = target.collect(None, candidate_set=group, downloader=download)
+            self.assertEqual(calls, [value[0] for value in expected.values()])
+            self.assertEqual(set(report["candidates"]), set(expected))
+            self.assertFalse(report["candidate_failures"])
+            self.assertFalse(report["vendor_approved"])
+
+    def test_unknown_candidate_set_fails_before_download(self):
+        download = mock.Mock()
+        with self.assertRaises(target.CompareError):
+            target.collect(None, candidate_set="unreviewed", downloader=download)
+        download.assert_not_called()
+
+    def test_candidate_failure_does_not_hide_other_results(self):
+        failed = next(iter(target.CURRENT_VENDORS))
+        def download(url, destination, *, max_bytes):
+            for label, (candidate_url, digest, size) in target.CURRENT_VENDORS.items():
+                if candidate_url == url:
+                    if label == failed:
+                        return "0" * 64, size
+                    return digest, size
+            self.fail("Unexpected URL")
+        with mock.patch.object(target, "analyze", return_value={"vendor_approved": False}):
+            report = target.collect(None, candidate_set="current", downloader=download)
+        self.assertEqual(set(report["candidate_failures"]), {failed})
+        self.assertEqual(set(report["candidates"]), set(target.CURRENT_VENDORS) - {failed})
+        self.assertEqual(report["status"], "PINNED_VIDEO_VENDOR_COMPARISON_FAILED")
+        self.assertFalse(report["vendor_approved"])
 
 if __name__ == "__main__":
     unittest.main()

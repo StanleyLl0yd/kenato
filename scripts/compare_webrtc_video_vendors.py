@@ -18,7 +18,7 @@ import probe_shiguredo_m157_d8 as d8
 import probe_webrtc_agp as agp
 import probe_webrtc_native_elf as native
 
-VENDORS = {
+HISTORICAL_VENDORS = {
     "shiguredo_m157_8103_4_0": (
         shiguredo.PATCH_RELEASE_URL,
         shiguredo.PATCH_EXPECTED_SHA256,
@@ -30,6 +30,32 @@ VENDORS = {
         49068339,
     ),
 }
+
+CURRENT_VENDORS = {
+    "shiguredo_m160_8195_0_0": (
+        "https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m160.8195.0.0/libwebrtc.aar",
+        "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5",
+        14972622,
+    ),
+    "shiguredo_m159_8154_0_0": (
+        "https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m159.8154.0.0/libwebrtc.aar",
+        "211cb5b3c4f3ee329789e50ac60c222d917119d262608cc774e5639f00f90620",
+        14905427,
+    ),
+    "getstream_m156_0_7_full": (
+        "https://github.com/GetStream/webrtc/releases/download/156.0.7/libwebrtc.aar",
+        "6d2f5ba4ea7ecbeb9f879068e615ead41bea0e66a52d4306a870d5e989d2cd38",
+        53625710,
+    ),
+    "webrtc_sdk_v150_7871_09_full": (
+        "https://github.com/webrtc-sdk/android/releases/download/v150.7871.09/libwebrtc.aar",
+        "81dcd38fe9b857e5b27e07419d5e25e9099cd4cf9ee48dd5c3a4ac8b50c30378",
+        49182999,
+    ),
+}
+CANDIDATE_SETS = {"historical": HISTORICAL_VENDORS, "current": CURRENT_VENDORS}
+VENDORS = {**HISTORICAL_VENDORS, **CURRENT_VENDORS}
+
 REQUIRED_VIDEO_API = (
     "Camera2Enumerator", "VideoCapturer", "VideoSource", "VideoTrack",
     "VideoFrame", "VideoSink", "SurfaceViewRenderer",
@@ -203,38 +229,55 @@ def build_disposable_video_api(wrapper: Path, aar: Path, root: Path,
     record["codec_executed"] = False
     return record
 
-def collect(gradlew: Path | None, *, downloader=evidence.download_snapshot,
-            scanner=native.scan_elf, builder=build_disposable_video_api) -> dict:
+def collect(gradlew: Path | None, *, candidate_set: str = "historical",
+            downloader=evidence.download_snapshot, scanner=native.scan_elf,
+            builder=build_disposable_video_api) -> dict:
+    if candidate_set not in CANDIDATE_SETS:
+        raise CompareError("Unreviewed candidate set")
     report = {
         "status": "STATIC_RESEARCH_ONLY_NOT_VENDOR_APPROVAL",
         "baseline": "ARM64 Android API26+ / host JDK25 / Android AGP9.4 when build enabled",
+        "candidate_set": candidate_set,
         "candidates": {},
+        "candidate_failures": {},
         "video_codec_working_on_real_device_verified": False,
         "camera_permission_or_media_runtime_enabled": False,
         "comparative_video_quality_measured": False,
         "vendor_approved": False,
     }
     with tempfile.TemporaryDirectory(prefix="kenato-video-vendor-compare-") as temp:
-        for label, (url, _sha, _size) in VENDORS.items():
+        for label, (url, _sha, _size) in CANDIDATE_SETS[candidate_set].items():
             path = Path(temp) / (label + ".aar")
-            digest, size = downloader(url, path, max_bytes=MAX_AAR_BYTES)
-            verify_pinned(label, digest, size)
-            info = analyze(label, path, scanner=scanner)
-            if gradlew is not None:
-                info["disposable_arm64_video_api_compile"] = builder(
-                    gradlew, path, Path(temp) / (label + "-app")
-                )
-            report["candidates"][label] = info
+            try:
+                digest, size = downloader(url, path, max_bytes=MAX_AAR_BYTES)
+                verify_pinned(label, digest, size)
+                info = analyze(label, path, scanner=scanner)
+                report["candidates"][label] = info
+                if gradlew is not None:
+                    info["disposable_arm64_video_api_compile"] = builder(
+                        gradlew, path, Path(temp) / (label + "-app")
+                    )
+            except (CompareError, OSError, ValueError, zipfile.BadZipFile,
+                    evidence.EvidenceError, evidence.audit.AarAuditError,
+                    native.NativeProbeError, subprocess.SubprocessError) as error:
+                report["candidate_failures"][label] = {
+                    "error_type": type(error).__name__,
+                    "error": str(error)[:180],
+                }
+    if report["candidate_failures"]:
+        report["status"] = "PINNED_VIDEO_VENDOR_COMPARISON_FAILED"
     return report
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gradlew", type=Path)
+    parser.add_argument("--candidate-set", choices=tuple(CANDIDATE_SETS),
+                        default="historical")
     args = parser.parse_args()
     try:
-        report = collect(args.gradlew)
-        code = 0
+        report = collect(args.gradlew, candidate_set=args.candidate_set)
+        code = int(bool(report["candidate_failures"]))
     except (CompareError, OSError, ValueError, zipfile.BadZipFile,
             evidence.EvidenceError, evidence.audit.AarAuditError,
             native.NativeProbeError, subprocess.SubprocessError) as error:
@@ -248,12 +291,14 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n",
                            encoding="utf-8")
-    print("Two-vendor ARM64 video research:", report["status"])
+    print("Pinned ARM64 video research:", report["status"])
     for name, details in report.get("candidates", {}).items():
         print(name, "video API classes", details["required_video_api_all_present"],
               "16KiB ELF", details["arm64_pt_load_all_16k"],
               "ARM64 ELF bytes", details["native_library_bytes_by_abi"].get("arm64-v8a"))
-    if code:
+    for name, failure in report.get("candidate_failures", {}).items():
+        print(name, "probe failure:", failure["error_type"], failure["error"])
+    if code and "error_type" in report:
         print("Probe failure:", report["error_type"], report["error"])
     return code
 
