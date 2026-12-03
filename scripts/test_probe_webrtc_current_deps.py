@@ -75,6 +75,35 @@ class DepsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.dependency_mount(data, "third_party/unreviewed/LICENSE")
 
+    def test_sframe_exact_mount_and_origin(self):
+        path = probe.EXTRA_GENERATOR_PATHS["sframe"]
+        data = ("vars = {}\ndeps = {'src/third_party/sframe/src': '"
+                + probe.SFRAME + "@" + "a" * 40 + "'}\n").encode()
+        self.assertEqual(probe.dependency_mount(data, path),
+                         (probe.SFRAME, "a" * 40, "LICENSE"))
+        with self.assertRaises(ValueError):
+            probe.dependency_mount(data.replace(probe.SFRAME.encode(), b"https://example.org"), path)
+
+    def test_gcs_toolchain_metadata_only(self):
+        data = ("vars = {}\ndeps = {'src/third_party/rust-toolchain': "
+                "{'dep_type': 'gcs', 'bucket': 'chromium-browser-clang', "
+                "'objects': [{'object_name': 'Linux_x64/rust.tar.xz', "
+                "'sha256sum': '" + "a" * 64 + "', 'size_bytes': 123, 'generation': 456, "
+                "'condition': 'host_os == \"linux\"'}]}}").encode()
+        def parse(value):
+            decl = probe.assignments(value)
+            return probe.toolchain_declarations(probe.dict_entries(decl["deps"]), {})[
+                "src/third_party/rust-toolchain"]
+        row = parse(data)
+        self.assertFalse(row["archive_verified"])
+        self.assertEqual(row["objects"][0]["status"], "EXACT_DECLARED_OBJECT")
+        self.assertEqual(parse(data.replace(b"123", b"True"))["objects"][0]["status"],
+                         "UNRESOLVED_OBJECT")
+        self.assertEqual(parse(data.replace(b"Linux_x64/", b"../"))["objects"][0]["status"],
+                         "UNRESOLVED_OBJECT")
+        self.assertEqual(parse(data.replace(b"chromium-browser-clang", b"unreviewed"))["status"],
+                         "UNRESOLVED_NON_GIT_DECLARATION")
+
     def test_nonliteral_generator_and_mount_not_executed(self):
         mapping = probe.generator_mapping(
             b"LIB_TO_LICENSES_DICT = {'dav1d': [__import__('os').system('false')]}")

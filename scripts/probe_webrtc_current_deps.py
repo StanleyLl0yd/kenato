@@ -21,7 +21,9 @@ LIMIT = 5 * 1024 * 1024
 WEBRTC = "https://webrtc.googlesource.com/src"
 LIBYUV = "https://chromium.googlesource.com/libyuv/libyuv"
 CHROMIUM_THIRD_PARTY = "https://chromium.googlesource.com/chromium/src/third_party"
+SFRAME = "https://chromium.googlesource.com/external/github.com/cisco/sframe"
 GENERATOR = "tools_webrtc/libs/generate_licenses.py"
+TOOLCHAIN_MOUNTS = ("src/third_party/rust-toolchain", "src/third_party/llvm-build/Release+Asserts")
 EXTRA_GENERATOR_PATHS = {
     "abseil-cpp": "third_party/abseil-cpp/LICENSE",
     "android_sdk": "third_party/android_sdk/LICENSE",
@@ -91,6 +93,7 @@ def fetch(root, revision, path):
                   value.removeprefix("third_party/") for value in EXTRA_GENERATOR_PATHS.values()
               }) or
               (root == LICENSE_ROOTS["boringssl"][1] and path == "third_party/fiat/LICENSE") or
+              (root == SFRAME and path == "LICENSE") or
               any(root == origin and path in paths
                   for _, origin, paths in LICENSE_ROOTS.values())):
         raise ValueError("Unreviewed dependency request")
@@ -180,7 +183,8 @@ def dependency_mount(data, path):
     if not ((mount == "src/third_party" and origin == CHROMIUM_THIRD_PARTY
              and path in EXTRA_GENERATOR_PATHS.values())
             or (mount == LICENSE_ROOTS["boringssl"][0] and origin == LICENSE_ROOTS["boringssl"][1]
-                and relative == "third_party/fiat/LICENSE")):
+                and relative == "third_party/fiat/LICENSE")
+            or (mount == "src/third_party/sframe/src" and origin == SFRAME and relative == "LICENSE")):
         raise ValueError("Unreviewed mount: " + mount)
     return origin, revision, relative
 
@@ -202,6 +206,42 @@ def generator_has_path(mapping, component, path):
     value = mapping.get(component)
     return isinstance(value, (ast.List, ast.Tuple)) and any(
         isinstance(node, ast.Constant) and node.value == path for node in value.elts)
+
+
+def toolchain_declarations(deps, variables):
+    report = {}
+    for mount in TOOLCHAIN_MOUNTS:
+        entry = dict_entries(deps.get(mount))
+        kind = resolve_string(entry.get("dep_type"), variables)
+        bucket = resolve_string(entry.get("bucket"), variables)
+        objects = entry.get("objects")
+        if kind != "gcs" or bucket != "chromium-browser-clang" or not isinstance(objects, ast.List):
+            report[mount] = {"status": "UNRESOLVED_NON_GIT_DECLARATION", "dep_type": kind}
+            continue
+        rows = []
+        for obj in objects.elts:
+            fields = dict_entries(obj)
+            name = resolve_string(fields.get("object_name"), variables)
+            digest = resolve_string(fields.get("sha256sum"), variables)
+            condition = resolve_string(fields.get("condition"), variables)
+            size = fields.get("size_bytes")
+            generation = fields.get("generation")
+            if not (name and re.fullmatch(r"[A-Za-z0-9_+./-]{1,512}", name)
+                    and ".." not in name.split("/") and not name.startswith("/")
+                    and digest and re.fullmatch(r"[0-9a-f]{64}", digest)
+                    and isinstance(size, ast.Constant) and type(size.value) is int
+                    and 0 < size.value <= 10 * 1024**3
+                    and isinstance(generation, ast.Constant) and type(generation.value) is int
+                    and generation.value > 0):
+                rows.append({"status": "UNRESOLVED_OBJECT"})
+                continue
+            rows.append({"object_name": name, "sha256": digest, "size_bytes": size.value,
+                         "generation": generation.value, "condition": condition,
+                         "status": "EXACT_DECLARED_OBJECT"})
+        report[mount] = {"status": "DECLARATION_ONLY", "bucket": bucket,
+                         "condition": resolve_string(entry.get("condition"), variables),
+                         "objects": rows, "archive_verified": False}
+    return report
 
 
 def inspect_deps(data):
@@ -227,6 +267,7 @@ def inspect_deps(data):
         raise ValueError("Unresolved or unexpected libyuv origin")
     return {"deps_sha256": sha(data), "selected_declarations": pins,
             "libyuv_commit": yuv["commit"],
+            "toolchain_declarations": toolchain_declarations(deps, variables),
             "compiled_link_closure_verified": False}
 
 
