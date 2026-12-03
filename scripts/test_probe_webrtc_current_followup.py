@@ -134,15 +134,20 @@ class FollowupTests(unittest.TestCase):
             self.assertFalse(report["vendor_approved"])
 
     def test_android_proxy_patch_identity_and_paths(self):
+        import hashlib
         data = "\n".join(sorted(
             f"diff --git a/{path} b/{path}" for path in probe.ANDROID_PROXY_PATCH_PATHS
         )).encode()
-        with patch.object(probe, "ANDROID_PROXY_PATCH_BLOB", probe.git_blob_id(data)):
+        with (patch.object(probe, "ANDROID_PROXY_PATCH_BYTES", len(data)),
+              patch.object(probe, "ANDROID_PROXY_PATCH_SHA256", hashlib.sha256(data).hexdigest())):
             probe.validate_android_proxy_patch(data)
-            with self.assertRaisesRegex(ValueError, "blob mismatch"):
+            with self.assertRaisesRegex(ValueError, "patch size"):
                 probe.validate_android_proxy_patch(data + b"x")
+            with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
+                probe.validate_android_proxy_patch(b"x" + data[1:])
         extra = data + b"\ndiff --git a/other b/other"
-        with patch.object(probe, "ANDROID_PROXY_PATCH_BLOB", probe.git_blob_id(extra)):
+        with (patch.object(probe, "ANDROID_PROXY_PATCH_BYTES", len(extra)),
+              patch.object(probe, "ANDROID_PROXY_PATCH_SHA256", hashlib.sha256(extra).hexdigest())):
             with self.assertRaisesRegex(ValueError, "patch paths"):
                 probe.validate_android_proxy_patch(extra)
 
@@ -156,8 +161,9 @@ class FollowupTests(unittest.TestCase):
         data = "".join(f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
                        "@@ -1 +1 @@\n-old\n+new\n"
                        for path in paths).encode()
-        with patch.object(probe, "ANDROID_PROXY_PATCH_BLOB", probe.git_blob_id(data)), \
-                patch.object(probe, "ANDROID_PROXY_PATCH_PATHS", set(paths)):
+        with (patch.object(probe, "ANDROID_PROXY_PATCH_BYTES", len(data)),
+              patch.object(probe, "ANDROID_PROXY_PATCH_SHA256", hashlib.sha256(data).hexdigest()),
+              patch.object(probe, "ANDROID_PROXY_PATCH_PATHS", set(paths))):
             report = probe.replay_android_proxy_jni(snapshots, get=lambda url: data)
             self.assertEqual(set(report["rows"]), set(paths))
             self.assertTrue(all(row["after_text"] == "new\n" for row in report["rows"].values()))

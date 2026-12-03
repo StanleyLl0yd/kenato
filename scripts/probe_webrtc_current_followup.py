@@ -73,6 +73,8 @@ TEARDOWN_SERIES = (
 )
 ANDROID_PROXY_PATCH_COMMIT = "0e4ac19e375bd93004d6ea14daeab3f50afcb04d"
 ANDROID_PROXY_PATCH_BLOB = "6169d6ab52ddbcfc747f8bacdeed5816c565a524"
+ANDROID_PROXY_PATCH_BYTES = 20491
+ANDROID_PROXY_PATCH_SHA256 = "5d1068cf20755c093aa28f1aa63034224bac89250dcf214afb8a7a26d88cf719"
 ANDROID_PROXY_PATCH_URL = (
     "https://raw.githubusercontent.com/shiguredo-webrtc-build/webrtc-build/"
     + ANDROID_PROXY_PATCH_COMMIT + "/patches/android_proxy.patch"
@@ -362,17 +364,12 @@ def collect(scope, fetch=retrieve):
     return report
 
 
-def git_blob_id(data):
-    # SHA-1 is the pinned Git object format, not a new signature scheme.
-    header = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
-
-
 def validate_android_proxy_patch(data):
-    if not isinstance(data, bytes) or not 1 <= len(data) <= DETAIL_DIFF_BYTES:
+    if (not isinstance(data, bytes) or len(data) != ANDROID_PROXY_PATCH_BYTES
+            or not 1 <= len(data) <= DETAIL_DIFF_BYTES):
         raise ValueError("Invalid Android proxy patch size")
-    if git_blob_id(data) != ANDROID_PROXY_PATCH_BLOB:
-        raise ValueError("Android proxy patch Git blob mismatch")
+    if hashlib.sha256(data).hexdigest() != ANDROID_PROXY_PATCH_SHA256:
+        raise ValueError("Android proxy patch SHA256 mismatch")
     patch = data.decode("utf-8", "strict")
     headers = [line for line in patch.splitlines() if line.startswith("diff --git ")]
     expected = {f"diff --git a/{path} b/{path}" for path in ANDROID_PROXY_PATCH_PATHS}
@@ -423,8 +420,9 @@ def replay_android_proxy_jni(snapshots, get=bounded_get):
             }
     return {
         "status": "EXACT_JNI_SOURCE_PATCH_REPLAY_NOT_PRODUCER_ATTESTATION",
-        "patch_commit": ANDROID_PROXY_PATCH_COMMIT, "patch_git_blob": ANDROID_PROXY_PATCH_BLOB,
-        "patch_sha256": hashlib.sha256(data).hexdigest(), "source_revision": revision,
+        "patch_commit": ANDROID_PROXY_PATCH_COMMIT, "declared_git_blob": ANDROID_PROXY_PATCH_BLOB,
+        "patch_bytes": len(data), "patch_sha256": hashlib.sha256(data).hexdigest(),
+        "source_revision": revision,
         "rows": rows, "actual_producer_postimages_verified": False,
         "compiled_binary_verified": False,
     }
