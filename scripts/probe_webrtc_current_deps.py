@@ -20,6 +20,29 @@ SHA = re.compile(r"[0-9a-f]{40}\Z")
 LIMIT = 5 * 1024 * 1024
 WEBRTC = "https://webrtc.googlesource.com/src"
 LIBYUV = "https://chromium.googlesource.com/libyuv/libyuv"
+CHROMIUM_THIRD_PARTY = "https://chromium.googlesource.com/chromium/src/third_party"
+GENERATOR = "tools_webrtc/libs/generate_licenses.py"
+EXTRA_GENERATOR_PATHS = {
+    "abseil-cpp": "third_party/abseil-cpp/LICENSE",
+    "android_sdk": "third_party/android_sdk/LICENSE",
+    "dav1d": "third_party/dav1d/LICENSE",
+    "fiat": "third_party/boringssl/src/third_party/fiat/LICENSE",
+    "jni_zero": "third_party/jni_zero/LICENSE",
+    "opus": "third_party/opus/src/COPYING",
+    "pffft": "third_party/pffft/LICENSE",
+    "protobuf": "third_party/protobuf/LICENSE",
+    "rnnoise": "third_party/rnnoise/COPYING",
+    "rust/cxx/v1": "third_party/rust/chromium_crates_io/vendor/cxx-v1/LICENSE-APACHE",
+    "rust/foldhash/v0_2": "third_party/rust/chromium_crates_io/vendor/foldhash-v0_2/LICENSE",
+    "sframe": "third_party/sframe/src/LICENSE",
+    "zlib": "third_party/zlib/LICENSE",
+}
+LOCAL_GENERATOR_PATHS = {
+    "fft": ("modules/third_party/fft/LICENSE",),
+    "g711": ("modules/third_party/g711/LICENSE",),
+    "ooura": ("common_audio/third_party/ooura/LICENSE",),
+    "spl_sqrt_floor": ("common_audio/third_party/spl_sqrt_floor/LICENSE",),
+}
 YUV_FILES = ("include/libyuv/version.h", "LICENSE", "PATENTS",
              "source/convert.cc", "source/scale.cc")
 # Restrict every external fetch to an explicitly reviewed repository and file.
@@ -41,6 +64,7 @@ LICENSE_ROOTS = {
     "perfetto": ("src/third_party/perfetto", "https://chromium.googlesource.com/external/github.com/google/perfetto", ("LICENSE",)),
 }
 WEBRTC_LICENSE_FILES = {
+    **LOCAL_GENERATOR_PATHS,
     "webrtc": ("LICENSE", "PATENTS"),
     "g722": ("modules/third_party/g722/LICENSE",
              "modules/third_party/g722/g722_decode.c",
@@ -59,10 +83,14 @@ def fetch(root, revision, path):
     if not SHA.fullmatch(revision):
         raise ValueError("Unpinned revision")
     if root == WEBRTC:
-        permitted = {"DEPS", *(p for paths in WEBRTC_LICENSE_FILES.values() for p in paths)}
+        permitted = {"DEPS", GENERATOR, *(p for paths in WEBRTC_LICENSE_FILES.values() for p in paths)}
         if revision not in prior.CANDIDATES.values() or path not in permitted:
             raise ValueError("Unreviewed WebRTC request")
     elif not ((root == LIBYUV and path in YUV_FILES) or
+              (root == CHROMIUM_THIRD_PARTY and path in {
+                  value.removeprefix("third_party/") for value in EXTRA_GENERATOR_PATHS.values()
+              }) or
+              (root == LICENSE_ROOTS["boringssl"][1] and path == "third_party/fiat/LICENSE") or
               any(root == origin and path in paths
                   for _, origin, paths in LICENSE_ROOTS.values())):
         raise ValueError("Unreviewed dependency request")
@@ -132,6 +160,48 @@ def resolve_string(node, variables, seen=()):
             return None
         return resolve_string(variables[key], variables, (*seen, key))
     return None
+
+
+def dependency_mount(data, path):
+    parsed = assignments(data.decode("utf-8", "strict"))
+    variables = dict_entries(parsed["vars"])
+    deps = dict_entries(parsed["deps"])
+    target = "src/" + path
+    matches = [key for key in deps if target.startswith(key.rstrip("/") + "/")]
+    if not matches:
+        raise ValueError("No declared mount for " + path)
+    mount = max(matches, key=len)
+    url = resolve_string(dict_entries(deps[mount]).get("url", deps[mount]), variables)
+    match = re.fullmatch(r"(https://[^@\s]+)@([0-9a-f]{40})", url or "")
+    if not match:
+        raise ValueError("Unresolved nested or non-Git mount: " + mount)
+    origin, revision = match.group(1).removesuffix(".git"), match.group(2)
+    relative = target[len(mount.rstrip("/")) + 1:]
+    if not ((mount == "src/third_party" and origin == CHROMIUM_THIRD_PARTY
+             and path in EXTRA_GENERATOR_PATHS.values())
+            or (mount == LICENSE_ROOTS["boringssl"][0] and origin == LICENSE_ROOTS["boringssl"][1]
+                and relative == "third_party/fiat/LICENSE")):
+        raise ValueError("Unreviewed mount: " + mount)
+    return origin, revision, relative
+
+
+def generator_mapping(data):
+    tree = ast.parse(data.decode("utf-8", "strict"), mode="exec")
+    if len(list(ast.walk(tree))) > 100000:
+        raise ValueError("License generator exceeds AST node limit")
+    matches = [statement.value for statement in tree.body
+               if isinstance(statement, ast.Assign) and len(statement.targets) == 1
+               and isinstance(statement.targets[0], ast.Name)
+               and statement.targets[0].id == "LIB_TO_LICENSES_DICT"]
+    if len(matches) != 1 or not isinstance(matches[0], ast.Dict):
+        raise ValueError("Missing or ambiguous generator mapping")
+    return dict_entries(matches[0])
+
+
+def generator_has_path(mapping, component, path):
+    value = mapping.get(component)
+    return isinstance(value, (ast.List, ast.Tuple)) and any(
+        isinstance(node, ast.Constant) and node.value == path for node in value.elts)
 
 
 def inspect_deps(data):
@@ -307,10 +377,28 @@ def collect_license_roots(fetcher=fetch):
                 raise ValueError("Unexpected NOTICE size")
             with archive.open(entry) as stream:
                 sections = notice_sections(stream.read(202765))
-    jobs, errors, rows = {}, {}, []
+    jobs, errors, rows, unresolved_mounts, generator_hashes = {}, {}, [], {}, {}
     for label, revision in prior.CANDIDATES.items():
         try:
-            pins = inspect_deps(fetcher(WEBRTC, revision, "DEPS"))["selected_declarations"]
+            deps_data = fetcher(WEBRTC, revision, "DEPS")
+            pins = inspect_deps(deps_data)["selected_declarations"]
+            generator = fetcher(WEBRTC, revision, GENERATOR)
+            generator_hashes[label] = sha(generator)
+            mapping = generator_mapping(generator)
+            for component, path in EXTRA_GENERATOR_PATHS.items():
+                key = f"{label}/{component}/{path}"
+                if not generator_has_path(mapping, component, path):
+                    unresolved_mounts[key] = "Exact generator path not confirmed"
+                    continue
+                try:
+                    origin, commit, file = dependency_mount(deps_data, path)
+                    jobs.setdefault((origin, commit, file), []).append((label, component))
+                except ValueError as error:
+                    unresolved_mounts[key] = str(error)[:160]
+            for component, paths in LOCAL_GENERATOR_PATHS.items():
+                for path in paths:
+                    if not generator_has_path(mapping, component, path):
+                        unresolved_mounts[f"{label}/{component}/{path}"] = "Exact generator path not confirmed"
             for component, (key, origin, paths) in LICENSE_ROOTS.items():
                 pin = pins.get(key, {})
                 if not pin.get("commit") or (pin.get("url") or "").removesuffix(".git") != origin:
@@ -320,6 +408,8 @@ def collect_license_roots(fetcher=fetch):
                     jobs.setdefault((origin, pin["commit"], file), []).append((label, component))
             for component, paths in WEBRTC_LICENSE_FILES.items():
                 for file in paths:
+                    if component in LOCAL_GENERATOR_PATHS and not generator_has_path(mapping, component, file):
+                        continue
                     jobs.setdefault((WEBRTC, revision, file), []).append((label, component))
         except (ValueError, SyntaxError, OSError, subprocess.SubprocessError) as error:
             errors[label] = str(error)[:160]
@@ -341,6 +431,12 @@ def collect_license_roots(fetcher=fetch):
                                normalized in normalized_license(sections[component])),
                            "license_concluded_spdx": "NOASSERTION"}
                     if component == "g722":
+                        if file.endswith((".c", ".h")):
+                            header = re.match(r"\s*/\*.*?\*/", text, re.S)
+                            row["leading_source_comment_in_notice"] = bool(
+                                header and normalized_license(header.group(0)) in
+                                normalized_license(sections[component]))
+                            row["evidence_kind"] = "SOURCE_FILE_NOT_LICENSE_TEXT"
                         lower = normalized.lower()
                         row["cmu_attribution_marker"] = "cmu 1993" in lower
                         row["limited_public_domain_marker"] = "my own contributions" in lower
@@ -348,7 +444,8 @@ def collect_license_roots(fetcher=fetch):
             except (ValueError, OSError, subprocess.SubprocessError) as error:
                 errors[f"{origin}@{revision}/{file}"] = type(error).__name__
     return {"rows": sorted(rows, key=lambda x: (x["candidate"], x["component"], x["path"])),
-            "retrieval_errors": errors, "compiled_link_closure_verified": False,
+            "retrieval_errors": errors, "unresolved_mounts": unresolved_mounts,
+            "generator_sha256": generator_hashes, "compiled_link_closure_verified": False,
             "license_clearance": False, "vendor_approved": False}
 
 

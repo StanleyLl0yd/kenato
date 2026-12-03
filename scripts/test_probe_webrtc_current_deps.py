@@ -56,6 +56,33 @@ class DepsTests(unittest.TestCase):
         self.assertEqual(probe.normalized_license(b"".decode()), "")
         self.assertEqual(probe.normalized_license("A &quot;B&quot;\nC"), 'A "B" C')
 
+    def test_exact_generator_mapping_and_nested_mount(self):
+        path = probe.EXTRA_GENERATOR_PATHS["dav1d"]
+        mapping = probe.generator_mapping(
+            b"LIB_TO_LICENSES_DICT = {'dav1d': ['third_party/dav1d/LICENSE']}")
+        self.assertTrue(probe.generator_has_path(mapping, "dav1d", path))
+        self.assertFalse(probe.generator_has_path(mapping, "dav1d", "../LICENSE"))
+        data = (
+            "vars = {}\ndeps = {'src/third_party': '"
+            + probe.CHROMIUM_THIRD_PARTY + "@" + "a" * 40
+            + "', 'src/third_party/dav1d/libdav1d': 'https://example.org/repo@"
+            + "b" * 40 + "'}\n").encode()
+        self.assertEqual(probe.dependency_mount(data, path),
+                         (probe.CHROMIUM_THIRD_PARTY, "a" * 40, "dav1d/LICENSE"))
+        nested = data.replace(b"src/third_party/dav1d/libdav1d", b"src/third_party/dav1d")
+        with self.assertRaises(ValueError):
+            probe.dependency_mount(nested, path)
+        with self.assertRaises(ValueError):
+            probe.dependency_mount(data, "third_party/unreviewed/LICENSE")
+
+    def test_nonliteral_generator_and_mount_not_executed(self):
+        mapping = probe.generator_mapping(
+            b"LIB_TO_LICENSES_DICT = {'dav1d': [__import__('os').system('false')]}")
+        self.assertFalse(probe.generator_has_path(mapping, "dav1d", "third_party/dav1d/LICENSE"))
+        data = b"vars = {}\ndeps = {'src/third_party': __import__('os').system('false')}"
+        with self.assertRaises(ValueError):
+            probe.dependency_mount(data, probe.EXTRA_GENERATOR_PATHS["dav1d"])
+
     def test_yuv_markers(self):
         files = {"include/libyuv/version.h": b"#define LIBYUV_VERSION 1982\n",
                  "source/convert.cc": b"int I422ToI420(int a) { if (a) { CopyPlane(); } HalfPlane(); return 0; }",
