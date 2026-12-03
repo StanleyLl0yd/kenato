@@ -103,7 +103,12 @@ class FollowupTests(unittest.TestCase):
         expected = {x[3] for x in probe.tasks("teardown")} | set(probe.TEARDOWN_CONTEXT)
         self.assertTrue({"sdk/android/src/java/org/webrtc/NativeLifecycleLock.java",
                          "api/ref_counted_base.h", "api/scoped_refptr.h",
-                         "pc/peer_connection_factory_proxy.h"} <= expected)
+                         "pc/peer_connection_factory_proxy.h",
+                         "sdk/android/api/org/webrtc/PeerConnectionDependencies.java",
+                         "api/environment/environment.h",
+                         "api/environment/environment_factory.h",
+                         "api/environment/environment_factory.cc",
+                         "sdk/android/src/jni/environment.cc"} <= expected)
         self.assertEqual(len(report["rows"]), 20)
         self.assertEqual(report["retrieval_errors"], {})
         self.assertEqual(set(report["source_snapshots"]), expected)
@@ -154,9 +159,11 @@ class FollowupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "patch paths"):
                 probe.validate_android_proxy_patch(extra)
 
-    def test_android_proxy_jni_replay_exact_source(self):
+    def test_android_proxy_source_replay_exact_source(self):
         import hashlib
-        paths = probe.ANDROID_PROXY_JNI_PATHS
+        paths = probe.ANDROID_PROXY_REPLAY_PATHS
+        self.assertEqual(len(paths), 5)
+        self.assertTrue(set(probe.ANDROID_PROXY_JAVA_PATHS) <= set(paths))
         revision = probe.prior.CANDIDATES["M160"]
         old = b"old\n"
         snapshots = {path: {"revision": revision, "text": old.decode(), "bytes": len(old),
@@ -167,17 +174,23 @@ class FollowupTests(unittest.TestCase):
         with (patch.object(probe, "ANDROID_PROXY_PATCH_BYTES", len(data)),
               patch.object(probe, "ANDROID_PROXY_PATCH_SHA256", hashlib.sha256(data).hexdigest()),
               patch.object(probe, "ANDROID_PROXY_PATCH_PATHS", set(paths))):
-            report = probe.replay_android_proxy_jni(snapshots, get=lambda url: data)
+            report = probe.replay_android_proxy_sources(snapshots, get=lambda url: data)
             self.assertEqual(set(report["rows"]), set(paths))
+            self.assertEqual(report["status"],
+                             "EXACT_ANDROID_SOURCE_PATCH_REPLAY_NOT_PRODUCER_ATTESTATION")
             self.assertTrue(all(row["after_text"] == "new\n" for row in report["rows"].values()))
             self.assertFalse(report["actual_producer_postimages_verified"])
             self.assertFalse(report["compiled_binary_verified"])
             bad = {**snapshots, paths[0]: {**snapshots[paths[0]], "sha256": "0" * 64}}
             with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
-                probe.replay_android_proxy_jni(bad, get=lambda url: data)
+                probe.replay_android_proxy_sources(bad, get=lambda url: data)
             bad = {**snapshots, paths[0]: {**snapshots[paths[0]], "revision": "0" * 40}}
-            with self.assertRaisesRegex(ValueError, "exact Android JNI source"):
-                probe.replay_android_proxy_jni(bad, get=lambda url: data)
+            with self.assertRaisesRegex(ValueError, "exact Android source"):
+                probe.replay_android_proxy_sources(bad, get=lambda url: data)
+            missing = {path: row for path, row in snapshots.items()
+                       if path != probe.ANDROID_PROXY_JAVA_PATHS[0]}
+            with self.assertRaisesRegex(ValueError, "exact Android source"):
+                probe.replay_android_proxy_sources(missing, get=lambda url: data)
 
     def test_retained_window(self):
         before = "a\nb\nc\nold\nd\ne\nf\nz\n"
