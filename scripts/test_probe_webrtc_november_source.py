@@ -32,8 +32,13 @@ def buffers(fixed):
 class SourceTests(unittest.TestCase):
     def test_exact_pins(self):
         for candidate, (_, sha, _) in target.SOURCES.items():
-            for path in target.PATHS:
+            for path in target.paths_for(candidate):
                 self.assertIn(sha, target.pinned_url(candidate, path))
+        self.assertEqual(len(target.paths_for(target.LEGACY_CANDIDATE)), 16)
+        self.assertTrue(target.pinned_url(target.LEGACY_CANDIDATE, target.JSEP).startswith(
+            "https://raw.githubusercontent.com/livekit/libwebrtc/"))
+        with self.assertRaises(ValueError):
+            target.pinned_url("shiguredo_m160", target.legacy.SOURCES[0])
         for candidate, path in (("other", target.JSEP), ("shiguredo_m160", "../other")):
             with self.assertRaises(ValueError):
                 target.pinned_url(candidate, path)
@@ -71,10 +76,49 @@ class SourceTests(unittest.TestCase):
         report = target.collect(fake)
         self.assertEqual(set(report["candidates"]), set(target.SOURCES))
         missing = report["candidates"]["webrtc_sdk_m150_09"]
-        self.assertEqual(len(missing["retrieval_errors"]), len(target.PATHS))
+        self.assertEqual(len(missing["retrieval_errors"]),
+                         len(target.paths_for(target.LEGACY_CANDIDATE)))
+        self.assertEqual(missing["legacy_source_screen"]["status"], target.UNKNOWN)
         self.assertEqual(missing["CVE-2026-130921"], target.UNKNOWN)
         self.assertEqual(report["candidates"]["getstream_m156"]["CVE-2026-130921"], target.OLD)
         self.assertFalse(report["vendor_approved"])
+
+
+    def test_m150_09_legacy_source_predicates(self):
+        sources = {
+            "modules/rtp_rtcp/source/rtp_format.cc":
+                "RtpPacketizer::SplitAboutEqually(int payload_len",
+            "modules/rtp_rtcp/source/rtp_format.h":
+                "struct PayloadSizeLimits; SplitAboutEqually(int payload_len",
+            "modules/rtp_rtcp/source/rtp_format_h264.cc": "legacy H264",
+            "modules/rtp_rtcp/source/rtp_packetizer_h265.cc": "legacy H265",
+            "modules/rtp_rtcp/source/forward_error_correction.cc":
+                "if (new_bit_index == max_media_packets) "
+                "internal::InsertZeroColumns(num_zeros_to_insert "
+                "new_bit_index += num_zeros_to_insert;",
+            "pc/sctp_data_channel.cc":
+                "void SctpDataChannel::SendAsync "
+                "scoped_refptr<SctpDataChannel> me(this); "
+                "network_thread_->PostTask([me = std::move(me)",
+            "pc/sdp_offer_answer.cc":
+                "void SdpOfferAnswerHandler::RemoveStoppedTransceivers() "
+                "transceiver->internal()->ClearChannel(); "
+                "if (content.rejected) { "
+                "void SdpOfferAnswerHandler::RemoveUnusedChannels(",
+            "pc/peer_connection.cc": "legacy peer connection",
+            "pc/transceiver_list.cc": "FindByMLineIndex(",
+        }
+        report = target.legacy_source_screen(sources)
+        self.assertEqual(report["status"], "FIVE_LEGACY_SOURCE_FINDINGS_NOT_BINARY_PROOF")
+        self.assertEqual(set(report["findings"]), set(target.LEGACY_CVES))
+        self.assertEqual(sum(row["state"] == "UNPATCHED_EXACT_SOURCE_REJECT"
+                             for row in report["findings"].values()), 5)
+        self.assertFalse(report["native_binary_clearance"])
+        self.assertFalse(report["vendor_approved"])
+        sources["pc/transceiver_list.cc"] = "FindUnassociatedByMLineIndex("
+        self.assertEqual(target.legacy_source_screen(sources)["status"], target.UNKNOWN)
+        del sources["pc/peer_connection.cc"]
+        self.assertEqual(target.legacy_source_screen(sources)["findings"], {})
 
 
 if __name__ == "__main__":

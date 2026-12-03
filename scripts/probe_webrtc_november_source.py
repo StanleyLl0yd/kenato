@@ -10,13 +10,15 @@ import re
 import subprocess
 import time
 
+import audit_webrtc_sdk_m150_04 as legacy
+
 GITILES = "https://webrtc.googlesource.com/src/+/"
 RAW = "https://raw.githubusercontent.com/"
 SOURCES = {
     "shiguredo_m160": (GITILES, "af168e84bf68c2224eb4646cb142d0552276cf8e", True),
     "shiguredo_m159": (GITILES, "a9a462f4232b49f63ed3b22b0ff57725c82625ec", True),
     "getstream_m156": (RAW + "GetStream/webrtc/", "3302e8dcc4bffd5c7779e7d81fb61ce097d32822", False),
-    "webrtc_sdk_m150_09": (RAW + "webrtc-sdk/webrtc/", "bcc1cac333ec91dde4fbc7ae5bc92008ed76c85e", False),
+    "webrtc_sdk_m150_09": (RAW + "livekit/libwebrtc/", "bcc1cac333ec91dde4fbc7ae5bc92008ed76c85e", False),
 }
 JSEP = "pc/jsep_transport.cc"
 POOL = "common_video/video_frame_buffer_pool.cc"
@@ -34,8 +36,21 @@ OLD = "LEGACY_MARKERS_PRESENT"
 UNKNOWN = "INCONCLUSIVE"
 
 
+LEGACY_CANDIDATE = "webrtc_sdk_m150_09"
+LEGACY_CVES = (
+    "CVE-2026-78891", "CVE-2026-103631", "CVE-2026-106268",
+    "CVE-2026-106357", "CVE-2026-118328", "CVE-2026-9962",
+)
+
+
+def paths_for(candidate):
+    if candidate not in SOURCES:
+        raise ValueError("Unreviewed source candidate")
+    return (*PATHS, *legacy.SOURCES) if candidate == LEGACY_CANDIDATE else PATHS
+
+
 def pinned_url(candidate, path):
-    if candidate not in SOURCES or path not in PATHS:
+    if path not in paths_for(candidate):
         raise ValueError("Unreviewed source candidate or path")
     root, commit, encoded = SOURCES[candidate]
     return root + commit + "/" + path + ("?format=TEXT" if encoded else "")
@@ -134,13 +149,29 @@ def inspect(sources):
     }
 
 
+def legacy_source_screen(sources):
+    report = {"scope": "M150_09_LEGACY_SOURCE_ONLY",
+              "status": "INCONCLUSIVE", "findings": {},
+              "native_binary_clearance": False, "vendor_approved": False}
+    if not all(sources.get(path) for path in legacy.SOURCES):
+        return {**report, "reason": "Missing exact source"}
+    try:
+        # Reuse only source predicates, not the older release/producer verdict.
+        findings = legacy.inspect_source(sources)
+    except legacy.AuditError:
+        return {**report, "reason": "Legacy signature differs; review required"}
+    return {**report, "status": "FIVE_LEGACY_SOURCE_FINDINGS_NOT_BINARY_PROOF",
+            "findings": {key: findings[key] for key in LEGACY_CVES}}
+
+
 def collect(fetcher=fetch):
     report = {"scope": "PINNED_SOURCE_MARKERS_ONLY_NOT_VENDOR_APPROVAL",
               "vendor_approved": False, "candidates": {}}
     for candidate, (_, commit, _) in SOURCES.items():
         sources, hashes, errors = {}, {}, {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
-            pending = {executor.submit(fetcher, candidate, path): path for path in PATHS}
+            pending = {executor.submit(fetcher, candidate, path): path
+                       for path in paths_for(candidate)}
             for future in concurrent.futures.as_completed(pending):
                 path = pending[future]
                 try:
@@ -153,6 +184,8 @@ def collect(fetcher=fetch):
                     errors[path] = {"type": type(error).__name__, "detail": str(error)[:160]}
         report["candidates"][candidate] = {"source_commit": commit, "source_sha256": hashes,
                                            "retrieval_errors": errors, **inspect(sources)}
+        if candidate == LEGACY_CANDIDATE:
+            report["candidates"][candidate]["legacy_source_screen"] = legacy_source_screen(sources)
     return report
 
 

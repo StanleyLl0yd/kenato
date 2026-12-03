@@ -7,6 +7,7 @@ on:
       - ".github/workflows/m5-webrtc-video-vendor-compare.yml"
       - "scripts/compare_webrtc_video_vendors.py"
       - "scripts/probe_webrtc_november_source.py"
+      - "scripts/audit_webrtc_sdk_m150_04.py"
       - "scripts/test_probe_webrtc_november_source.py"
       - "scripts/test_compare_webrtc_video_vendors.py"
       - "scripts/audit_webrtc_aar.py"
