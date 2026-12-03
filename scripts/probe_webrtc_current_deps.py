@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 
@@ -24,6 +25,18 @@ CHROMIUM_THIRD_PARTY = "https://chromium.googlesource.com/chromium/src/third_par
 SFRAME = "https://chromium.googlesource.com/external/github.com/cisco/sframe"
 GENERATOR = "tools_webrtc/libs/generate_licenses.py"
 TOOLCHAIN_MOUNTS = ("src/third_party/rust-toolchain", "src/third_party/llvm-build/Release+Asserts")
+RUST_ARCHIVES = {
+    "M159": ("Linux_x64/rust-toolchain-96a18bf5ffa2b24f9cf3d1c731a9eb121c1acad9-4-llvmorg-24-init-17044-gc3223914.tar.xz",
+             "93a64626620085b45dd8da96dea87cd8699ac78188bd2968eb0164a917d86820",
+             287943124, 1793896093728872),
+    "M160": ("Linux_x64/rust-toolchain-277240238554297f93fa9ee3c7643dfa03ccbbb4-3-llvmorg-24-init-22088-g7ba4f04e.tar.xz",
+             "a1fa36f9dbdb2bf3256ee6a65cfd24af53e875cf09025fa24f7cf4ffa853eeec",
+             285369572, 1795782200318165),
+}
+RUST_LICENSE_PATHS = (
+    "share/doc/rustc/licenses/Apache-2.0.txt",
+    "share/doc/rustc/licenses/MIT.txt",
+)
 EXTRA_GENERATOR_PATHS = {
     "abseil-cpp": "third_party/abseil-cpp/LICENSE",
     "android_sdk": "third_party/android_sdk/LICENSE",
@@ -401,7 +414,7 @@ def notice_sections(data):
             for i, match in enumerate(headers)}
 
 
-def collect_license_roots(fetcher=fetch):
+def load_notice_sections():
     # Shared NOTICE identity was established for both pinned AARs.
     label = prior.NOTICE_VENDORS[0]
     with tempfile.TemporaryDirectory(prefix="kenato-license-roots-") as root:
@@ -417,7 +430,11 @@ def collect_license_roots(fetcher=fetch):
             if entry.file_size != 202764:
                 raise ValueError("Unexpected NOTICE size")
             with archive.open(entry) as stream:
-                sections = notice_sections(stream.read(202765))
+                return notice_sections(stream.read(202765))
+
+
+def collect_license_roots(fetcher=fetch):
+    sections = load_notice_sections()
     jobs, errors, rows, unresolved_mounts, generator_hashes = {}, {}, [], {}, {}
     for label, revision in prior.CANDIDATES.items():
         try:
@@ -490,14 +507,100 @@ def collect_license_roots(fetcher=fetch):
             "license_clearance": False, "vendor_approved": False}
 
 
+def verify_rust_declaration(label, deps):
+    name, digest, size, generation = RUST_ARCHIVES[label]
+    entry = deps["toolchain_declarations"][TOOLCHAIN_MOUNTS[0]]
+    matching = [row for row in entry.get("objects", [])
+                if row.get("object_name") == name]
+    if (entry.get("bucket") != "chromium-browser-clang" or len(matching) != 1
+            or matching[0].get("status") != "EXACT_DECLARED_OBJECT"
+            or (matching[0].get("sha256"), matching[0].get("size_bytes"),
+                matching[0].get("generation")) != (digest, size, generation)
+            or matching[0].get("condition") != 'host_os == "linux" and non_git_source'):
+        raise ValueError("Pinned Linux Rust archive differs from candidate DEPS")
+    return name, digest, size, generation
+
+
+def read_rust_license_archive(path):
+    results = {}
+    count = total = 0
+    with tarfile.open(path, mode="r|xz") as archive:
+        for member in archive:
+            count += 1
+            total += member.size
+            if count > 200000 or total > 4 * 1024**3 or member.size > 2 * 1024**3:
+                raise ValueError("Rust archive exceeds review bounds")
+            name = member.name.removeprefix("./").removeprefix("rust-toolchain/")
+            if name not in RUST_LICENSE_PATHS:
+                continue
+            if name in results or not member.isfile() or not 1 <= member.size <= 1024 * 1024:
+                raise ValueError("Missing, duplicate or unsafe Rust license member")
+            with archive.extractfile(member) as stream:
+                data = stream.read(member.size + 1)
+            if len(data) != member.size:
+                raise ValueError("Truncated Rust license")
+            results[name] = data
+    if set(results) != set(RUST_LICENSE_PATHS):
+        raise ValueError("Exact Rust license paths missing")
+    return results
+
+
+def collect_rust_licenses(fetcher=fetch):
+    sections = load_notice_sections()
+    rows, errors = [], {}
+    with tempfile.TemporaryDirectory(prefix="kenato-rust-license-") as root:
+        for label, revision in prior.CANDIDATES.items():
+            try:
+                deps = inspect_deps(fetcher(WEBRTC, revision, "DEPS"))
+                mapping = generator_mapping(fetcher(WEBRTC, revision, GENERATOR))
+                if not all(generator_has_path(mapping, "rust_stdlib",
+                           "third_party/rust-toolchain/" + path) for path in RUST_LICENSE_PATHS):
+                    raise ValueError("Exact generator Rust license mapping missing")
+                name, digest, size, generation = verify_rust_declaration(label, deps)
+                path = Path(root) / (label + ".tar.xz")
+                try:
+                    url = f"https://storage.googleapis.com/chromium-browser-clang/{name}?generation={generation}"
+                    subprocess.run(
+                        ["curl", "--silent", "--show-error", "--fail", "--proto", "=https",
+                         "--connect-timeout", "15", "--max-time", "180", "--max-filesize",
+                         str(size), "--output", str(path), "--url", url],
+                        check=True, timeout=195,
+                    )
+                    if path.stat().st_size != size:
+                        raise ValueError("Rust archive size mismatch")
+                    with path.open("rb") as stream:
+                        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                            raise ValueError("Rust archive SHA256 mismatch")
+                    for member, data in read_rust_license_archive(path).items():
+                        normalized = normalized_license(data.decode("utf-8", "strict"))
+                        if not normalized:
+                            raise ValueError("Empty Rust license")
+                        rows.append({"candidate": label, "archive_sha256": digest,
+                                     "archive_generation": generation, "archive_size": size,
+                                     "archive_verified": True, "path": member,
+                                     "source_sha256": sha(data),
+                                     "complete_normalized_source_text_in_notice": (
+                                         normalized in normalized_license(sections["rust_stdlib"])),
+                                     "license_concluded_spdx": "NOASSERTION"})
+                finally:
+                    path.unlink(missing_ok=True)
+            except (ValueError, OSError, subprocess.SubprocessError, tarfile.TarError) as error:
+                errors[label] = {"type": type(error).__name__, "detail": str(error)[:160]}
+    return {"rows": sorted(rows, key=lambda x: (x["candidate"], x["path"])),
+            "retrieval_errors": errors, "compiled_link_closure_verified": False,
+            "actual_producer_toolchain_bytes_attested": False,
+            "license_clearance": False, "vendor_approved": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scope", choices=("deps", "manual-notice", "license-roots"), required=True)
+    parser.add_argument("--scope", choices=("deps", "manual-notice", "license-roots", "rust-license"), required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
         collectors = {"deps": collect_deps, "manual-notice": manual_notice,
-                      "license-roots": collect_license_roots}
+                      "license-roots": collect_license_roots,
+                      "rust-license": collect_rust_licenses}
         report = collectors[args.scope]()
     except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
         report = {"retrieval_errors": {args.scope: str(error)[:160]}, "vendor_approved": False}

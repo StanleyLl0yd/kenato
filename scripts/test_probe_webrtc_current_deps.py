@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+import io
+from pathlib import Path
+import tarfile
+import tempfile
 import unittest
 
 import probe_webrtc_current_deps as probe
@@ -103,6 +107,49 @@ class DepsTests(unittest.TestCase):
                          "UNRESOLVED_OBJECT")
         self.assertEqual(parse(data.replace(b"chromium-browser-clang", b"unreviewed"))["status"],
                          "UNRESOLVED_NON_GIT_DECLARATION")
+
+    def test_rust_archive_pin_requires_exact_declaration(self):
+        name, digest, size, generation = probe.RUST_ARCHIVES["M160"]
+        entry = {"bucket": "chromium-browser-clang", "objects": [
+            {"object_name": name, "sha256": digest, "size_bytes": size,
+             "generation": generation, "condition": 'host_os == "linux" and non_git_source',
+             "status": "EXACT_DECLARED_OBJECT"}]}
+        deps = {"toolchain_declarations": {probe.TOOLCHAIN_MOUNTS[0]: entry}}
+        self.assertEqual(probe.verify_rust_declaration("M160", deps),
+                         probe.RUST_ARCHIVES["M160"])
+        with self.assertRaises(ValueError):
+            probe.verify_rust_declaration("M159", deps)
+        entry["objects"][0]["generation"] += 1
+        with self.assertRaises(ValueError):
+            probe.verify_rust_declaration("M160", deps)
+
+    def test_rust_license_tar_no_extraction_or_duplicate(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "rust.tar.xz"
+            def build(duplicate=False, symlink=False):
+                with tarfile.open(path, "w:xz") as archive:
+                    names = list(probe.RUST_LICENSE_PATHS)
+                    if duplicate:
+                        names.append(names[0])
+                    for name in names:
+                        member = tarfile.TarInfo("rust-toolchain/" + name)
+                        if symlink:
+                            member.type = tarfile.SYMTYPE
+                            member.linkname = "/etc/passwd"
+                            archive.addfile(member)
+                        else:
+                            member.size = 7
+                            archive.addfile(member, io.BytesIO(b"license"))
+            build()
+            self.assertEqual(set(probe.read_rust_license_archive(path)),
+                             set(probe.RUST_LICENSE_PATHS))
+            self.assertEqual(list(Path(root).iterdir()), [path])
+            build(duplicate=True)
+            with self.assertRaises(ValueError):
+                probe.read_rust_license_archive(path)
+            build(symlink=True)
+            with self.assertRaises(ValueError):
+                probe.read_rust_license_archive(path)
 
     def test_nonliteral_generator_and_mount_not_executed(self):
         mapping = probe.generator_mapping(
