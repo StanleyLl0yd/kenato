@@ -293,7 +293,10 @@ def collect(scope, fetch=retrieve):
                     raise ValueError("Missing source")
                 texts[key] = value
             except (ValueError, OSError, subprocess.SubprocessError) as error:
-                errors["/".join(key)] = type(error).__name__
+                reason = type(error).__name__
+                if isinstance(error, subprocess.CalledProcessError):
+                    reason += f" (exit {error.returncode})"
+                errors["/".join(key)] = reason
     rows = []
     for cve, before, after, path, labels in items:
         for label in labels:
@@ -437,6 +440,15 @@ def replay_android_proxy_sources(snapshots, get=bounded_get):
     }
 
 
+def attach_android_proxy_replay(report, replay=replay_android_proxy_sources):
+    # This independent evidence can be collected even if an upstream diff fails.
+    # Preserve every existing retrieval error and the overall fail-closed exit.
+    try:
+        report["android_proxy_source_replay"] = replay(report["source_snapshots"])
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        report["retrieval_errors"]["android_proxy_source_replay"] = type(error).__name__
+
+
 # Positive text markers are candidate families, never an SPDX conclusion.
 LICENSE_MARKERS = {
     "Apache-2.0": ("apache license", "version 2.0", "grant of patent license"),
@@ -513,12 +525,8 @@ def main():
     args = parser.parse_args()
     try:
         report = collect_notice() if args.scope == "license-text" else collect(args.scope)
-        if args.scope == "teardown" and not report["retrieval_errors"]:
-            try:
-                report["android_proxy_source_replay"] = replay_android_proxy_sources(
-                    report["source_snapshots"])
-            except (ValueError, OSError, subprocess.SubprocessError) as error:
-                report["retrieval_errors"]["android_proxy_source_replay"] = type(error).__name__
+        if args.scope == "teardown":
+            attach_android_proxy_replay(report)
     except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
         report = {"retrieval_errors": {args.scope: str(error)[:160]}, "vendor_approved": False}
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

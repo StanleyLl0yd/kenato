@@ -192,6 +192,43 @@ class FollowupTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exact Android source"):
                 probe.replay_android_proxy_sources(missing, get=lambda url: data)
 
+    def test_teardown_independent_replay_preserves_failure(self):
+        snapshots = {"source": {"text": "exact"}}
+        report = {"source_snapshots": snapshots, "retrieval_errors": {"diff": "missing"},
+                  "vendor_approved": False}
+        replayed = {"status": "EXACT_ANDROID_SOURCE_PATCH_REPLAY_NOT_PRODUCER_ATTESTATION",
+                    "actual_producer_postimages_verified": False}
+        def replay(source):
+            self.assertIs(source, snapshots)
+            return replayed
+        probe.attach_android_proxy_replay(report, replay=replay)
+        self.assertEqual(report["android_proxy_source_replay"], replayed)
+        self.assertEqual(report["retrieval_errors"], {"diff": "missing"})
+        self.assertFalse(report["vendor_approved"])
+
+    def test_teardown_replay_failure_preserves_existing_errors(self):
+        report = {"source_snapshots": {}, "retrieval_errors": {"diff": "missing"},
+                  "vendor_approved": False}
+        def fail(_):
+            raise ValueError("Invalid snapshot")
+        probe.attach_android_proxy_replay(report, replay=fail)
+        self.assertEqual(report["retrieval_errors"], {
+            "diff": "missing", "android_proxy_source_replay": "ValueError"})
+        self.assertNotIn("android_proxy_source_replay", report)
+        self.assertFalse(report["vendor_approved"])
+
+    def test_retrieval_exit_code_without_response_body(self):
+        import subprocess
+        revision, path = probe.TEARDOWN_SERIES[0][1], "pc/BUILD.gn"
+        def fetch(rev, name):
+            if (rev, name) == (revision, path):
+                raise subprocess.CalledProcessError(22, ["curl"], stderr=b"untrusted response")
+            return rev + "\n" + name + "\n"
+        report = probe.collect("teardown", fetch=fetch)
+        self.assertEqual(report["retrieval_errors"][f"{revision}/{path}"],
+                         "CalledProcessError (exit 22)")
+        self.assertNotIn("untrusted response", str(report["retrieval_errors"]))
+
     def test_retained_window(self):
         before = "a\nb\nc\nold\nd\ne\nf\nz\n"
         after = before.replace("old", "new")
