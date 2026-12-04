@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"encoding/binary"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/StanleyLl0yd/kenato/server/internal/messaging"
 )
@@ -51,5 +53,69 @@ func TestMessagingMailboxStoreFailureDoesNotWakeRecipientPeer(t *testing.T) {
 	case <-peer.wakeDrain:
 		t.Fatal("failed mailbox fallback woke recipient peer without durable custody")
 	default:
+	}
+}
+
+func TestMailboxInflightExpiresWithoutAckOnLongLivedPeer(t *testing.T) {
+	mailbox := newFakeMessagingMailbox()
+	senderID, recipientID := testIdentity(0x71), testIdentity(0x72)
+	now := time.Unix(1_800_000_000, 0)
+	s := NewMessagingWebSocketServer(fakeMessagingAuthenticator{}, mailbox)
+	s.clock = func() time.Time { return now }
+	peer := newMessagingPeer(nil, recipientID)
+	defer peer.cancel()
+	for i := 1; i <= messaging.MaxMailboxMessagesPerRecipient+1; i++ {
+		envelope := testEnvelope(senderID, recipientID, 0x73)
+		binary.BigEndian.PutUint64(envelope.MessageID, uint64(i))
+		envelope.ExpiresAtUnixSeconds = now.Unix() + 1
+		encoded, err := messaging.EncodeEnvelope(envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mailbox.deliveries[string(recipientID)] = []messaging.MailboxDelivery{{
+			SenderIdentityID: senderID, RecipientIdentityID: recipientID,
+			MessageID: envelope.MessageID, ExpiresAtUnixSeconds: envelope.ExpiresAtUnixSeconds,
+			EncodedEnvelope: encoded,
+		}}
+		if err := s.drainMailboxOnce(peer); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-peer.outbound:
+		default:
+			t.Fatal("current retained message was not queued")
+		}
+		if err := s.drainMailboxOnce(peer); err != nil || len(peer.outbound) != 0 {
+			t.Fatal("unexpired in-flight message was queued again")
+		}
+		if got := len(peer.mailboxInflight); got != 1 {
+			t.Fatalf("retained in-flight entries = %d, want 1", got)
+		}
+		now = now.Add(time.Second)
+	}
+	// The same expired row can remain in a stale delivery snapshot; never enqueue it.
+	if err := s.drainMailboxOnce(peer); err != nil || len(peer.outbound) != 0 || len(peer.mailboxInflight) != 0 {
+		t.Fatal("expired delivery was retained or queued")
+	}
+}
+
+func TestMailboxInflightHasHardCapacity(t *testing.T) {
+	peer := newMessagingPeer(nil, testIdentity(0x72))
+	defer peer.cancel()
+	senderID := testIdentity(0x71)
+	messageID := make([]byte, messaging.MessageIDBytes)
+	for i := 1; i <= messaging.MaxMailboxMessagesPerRecipient; i++ {
+		binary.BigEndian.PutUint64(messageID, uint64(i))
+		if !peer.markMailboxInflight(senderID, messageID, 2_000) {
+			t.Fatal("in-flight capacity exhausted prematurely")
+		}
+	}
+	binary.BigEndian.PutUint64(messageID, uint64(messaging.MaxMailboxMessagesPerRecipient+1))
+	if peer.markMailboxInflight(senderID, messageID, 2_000) || len(peer.mailboxInflight) != messaging.MaxMailboxMessagesPerRecipient {
+		t.Fatal("in-flight capacity exceeded")
+	}
+	peer.pruneMailboxInflight(2_000)
+	if !peer.markMailboxInflight(senderID, messageID, 2_001) || len(peer.mailboxInflight) != 1 {
+		t.Fatal("expired entries did not release in-flight capacity")
 	}
 }
