@@ -994,18 +994,12 @@ internal class LocalSessionRepository(
             val applicationContext = context.applicationContext
             val storageDirectory = applicationContext.noBackupFilesDir.canonicalFile
             return applicationOwners.getOrCreate(storageDirectory.path) {
-                LocalSessionRepository(
-                    engine = JniSessionEngine(),
-                    keyBackend = AndroidSessionPickleKeyBackend(),
-                    stateStore = if (applicationContext.packageName == "com.sl.kenato.m160voice") {
-                        EpochBoundSessionStateStore(
-                            AtomicFileSessionStateStore(applicationContext, EpochBoundSessionStateStore.MAX_PERSISTED_BYTES),
-                            AndroidKeystoreSessionEpochKeyBackend(),
-                        )
-                    } else {
-                        AtomicFileSessionStateStore(applicationContext)
-                    },
-                )
+                M5SessionStorage.forCandidate(applicationContext)?.repository()
+                    ?: LocalSessionRepository(
+                        engine = JniSessionEngine(),
+                        keyBackend = AndroidSessionPickleKeyBackend(),
+                        stateStore = AtomicFileSessionStateStore(applicationContext),
+                    )
             }
         }
     }

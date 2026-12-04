@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.sl.kenato.call.VoiceCapabilityQrPhotoKind
 import com.sl.kenato.call.VoiceCallEventKind
 import com.sl.kenato.call.VoiceCallPhase
+import com.sl.kenato.session.M5SessionSetupStatus
 import com.sl.kenato.ui.theme.KenatoTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -114,6 +115,7 @@ private fun KenatoApp(
 ) {
     val state = controller.state
     val context = LocalContext.current
+    var confirmStorageUpgrade by remember { mutableStateOf(false) }
     var originInput by rememberSaveable { mutableStateOf(state.serviceOrigin) }
     // Invitations and unsent E2EE drafts must not enter Android SavedState plaintext.
     var inviteInput by remember { mutableStateOf("") }
@@ -345,6 +347,36 @@ private fun KenatoApp(
                 )
             }
 
+            if (state.sessionSetupStatus == M5SessionSetupStatus.UPGRADE_REQUIRED) {
+                AcceptanceSection(title = "Secure storage upgrade") {
+                    Text("Upgrade existing session storage before starting secure messaging. Your identity, contacts and history are retained. The change is one-way.")
+                    Button(
+                        onClick = { confirmStorageUpgrade = true },
+                        enabled = !state.busy,
+                    ) { Text("Upgrade storage") }
+                }
+            } else if (state.sessionSetupStatus == M5SessionSetupStatus.RECOVERY_REQUIRED) {
+                AcceptanceSection(title = "Secure storage unavailable") {
+                    Text("Session storage is inconsistent. Messaging and calls are blocked. No keys or data will be reset automatically.")
+                }
+            }
+            if (confirmStorageUpgrade && state.sessionSetupStatus == M5SessionSetupStatus.UPGRADE_REQUIRED) {
+                AlertDialog(
+                    onDismissRequest = { confirmStorageUpgrade = false },
+                    title = { Text("Upgrade secure storage?") },
+                    text = { Text("This one-way change preserves existing session keys and history. Keep Kenato open during the upgrade. If interrupted, explicit recovery may be required. Do not downgrade.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmStorageUpgrade = false
+                            controller.activateLegacySessionStorage()
+                        }) { Text("Upgrade") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmStorageUpgrade = false }) { Text("Cancel") }
+                    },
+                )
+            }
+
             AcceptanceSection(title = "Your identity") {
                 Text(
                     "Set up your local identity and secure messaging in one step.",
@@ -362,7 +394,8 @@ private fun KenatoApp(
                             selectedScreen = "Contacts"
                         }
                     },
-                    enabled = !state.busy && state.serviceOrigin.isNotBlank(),
+                    enabled = !state.busy && state.serviceOrigin.isNotBlank() &&
+                        state.sessionSetupStatus == M5SessionSetupStatus.READY,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (state.identityId == null) "Set up secure messaging" else "Refresh secure setup")

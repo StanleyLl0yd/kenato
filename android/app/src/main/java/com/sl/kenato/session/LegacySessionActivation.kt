@@ -97,7 +97,10 @@ internal class LegacySessionActivation(
         val fresh = newKeys.hasWrappingKey()
         return when {
             source == null && destination == null && !old && !fresh -> SessionActivationState.EMPTY
-            source != null && destination == null && old && !fresh -> SessionActivationState.LEGACY
+            source != null && destination == null && old && !fresh -> {
+                SessionStateCodec.decode(source)
+                SessionActivationState.LEGACY
+            }
             source == null && destination != null && !old && fresh -> SessionActivationState.ACTIVE
             else -> throw SessionStateException("Ambiguous M3 activation; explicit recovery required")
         }
