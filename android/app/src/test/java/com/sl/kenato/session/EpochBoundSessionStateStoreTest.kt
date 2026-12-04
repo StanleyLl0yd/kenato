@@ -93,6 +93,26 @@ class EpochBoundSessionStateStoreTest {
     }
 
     @Test
+    fun retirementThatSucceedsButReportsFailurePoisonsCurrentOwner() {
+        val f = Fixture()
+        f.store.write(state())
+        f.keys.retireButReportFailure = true
+        val advanced = state(withVoice = true)
+        assertThrows(SessionStateException::class.java) { f.store.write(advanced) }
+        assertEquals(1, f.keys.epochIds().size)
+        val committed = f.disk.bytes!!.copyOf()
+        val writes = f.disk.writes
+        f.keys.retireButReportFailure = false
+        assertThrows(SessionStateException::class.java) { f.store.read() }
+        assertThrows(SessionStateException::class.java) { f.store.write(state()) }
+        assertEquals(writes, f.disk.writes)
+        assertArrayEquals(committed, f.disk.bytes)
+        // A newly constructed owner can authenticate the completed on-disk transition.
+        // It must not infer that the failed caller received a successful commit.
+        assertArrayEquals(advanced, EpochBoundSessionStateStore(f.disk, f.keys).read())
+    }
+
+    @Test
     fun firstWriteFailureLeavesOrphanKeyAndRefusesFreshIdentity() {
         val f = Fixture()
         f.disk.failWrites = true
@@ -225,6 +245,7 @@ class EpochBoundSessionStateStoreTest {
         private val keys = linkedMapOf<String, SecretKeySpec>()
         private var next = 0
         var failRetire = false
+        var retireButReportFailure = false
         override fun epochIds(): Set<String> = keys.keys.toSet()
         override fun createEpoch(): String {
             next++
@@ -252,6 +273,7 @@ class EpochBoundSessionStateStoreTest {
         override fun retireEpoch(epochId: String) {
             if (failRetire) throw SessionStateException("Simulated Keystore delete failure")
             if (keys.remove(epochId) == null) throw SessionStateException("Epoch already gone")
+            if (retireButReportFailure) throw SessionStateException("Simulated post-delete failure")
         }
     }
 

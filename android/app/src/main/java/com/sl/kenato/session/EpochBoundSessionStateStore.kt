@@ -51,13 +51,17 @@ internal class EpochBoundSessionStateStore(
         private val EPOCH_PATTERN = Regex("[0-9a-f]{32}")
     }
 
+    private var uncertainCommit = false
+
     @Synchronized
     override fun read(): ByteArray? = synchronized(WRITE_LOCK) {
+        requireUnpoisoned()
         readAuthenticated()?.second
     }
 
     @Synchronized
     override fun write(value: ByteArray): Boolean = synchronized(WRITE_LOCK) {
+        requireUnpoisoned()
         if (value.isEmpty() || value.size > SessionStateCodec.MAX_STATE_BYTES) {
             throw SessionStateException("Epoch M3 plaintext state length invalid")
         }
@@ -68,6 +72,7 @@ internal class EpochBoundSessionStateStore(
 
         // Nothing after createEpoch is recoverable automatically: an interrupted write
         // can leave one or two aliases and an uncertain AtomicFile result.
+        uncertainCommit = true
         val fresh = keys.createEpoch()
         if (!EPOCH_PATTERN.matches(fresh) || fresh == oldEpoch) {
             throw SessionStateException("Keystore returned an invalid or reused M3 epoch")
@@ -97,6 +102,7 @@ internal class EpochBoundSessionStateStore(
         } finally {
             check.second.fill(0)
         }
+        uncertainCommit = false
         true
     }
 
@@ -129,11 +135,11 @@ internal class EpochBoundSessionStateStore(
         }
         try {
             SessionStateCodec.decode(plaintext)
+            requireEpochs(setOf(epoch))
         } catch (error: Exception) {
             plaintext.fill(0)
             throw SessionStateException("Authenticated epoch M3 state is not canonical", error)
         }
-        requireEpochs(setOf(epoch))
         return epoch to plaintext
     }
 
@@ -145,6 +151,12 @@ internal class EpochBoundSessionStateStore(
         }
         if (actual != expected) {
             throw SessionStateException("Ambiguous or rolled-back M3 Keystore epoch namespace")
+        }
+    }
+
+    private fun requireUnpoisoned() {
+        if (uncertainCommit) {
+            throw SessionStateException("KAE2 uncertain commit; refuse further session access")
         }
     }
 
