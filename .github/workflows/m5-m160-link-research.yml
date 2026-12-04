@@ -52,9 +52,9 @@ jobs:
           echo 'fdc7ee1f24f2945070bd4a692527aaa8e46f1b796e2acfa7422114a2a880aa49  producer/patches/revert_siso.patch' | sha256sum -c -
           depot=producer/_source/android_sdk/depot_tools
           git init -q "$depot"
-          git -C "$depot" fetch --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git af771c7c1bf7ad25850d41a535bf476101f4a
+          git -C "$depot" fetch --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git af771c7c1bf7ad25850d41a535bf476415101f4a
           git -C "$depot" checkout --detach FETCH_HEAD
-          test "$(git -C "$depot" rev-parse HEAD)" = af771c7c1bf7ad25850d41a535bf476101f4a
+          test "$(git -C "$depot" rev-parse HEAD)" = af771c7c1bf7ad25850d41a535bf476415101f4a
           df -h .
           python3 scripts/collect_m160_link_evidence.py --retain-response producer/run.py
       - name: Build the producer ARM64 AAR with Ninja response retention
