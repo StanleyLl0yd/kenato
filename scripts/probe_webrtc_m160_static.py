@@ -11,6 +11,7 @@ from pathlib import Path
 
 import collect_webrtc_candidate_evidence as evidence
 import probe_webrtc_current_followup as source
+import probe_webrtc_m160_controlflow as controlflow
 
 URL = ("https://github.com/shiguredo-webrtc-build/webrtc-build/releases/"
        "download/m160.8195.0.0/libwebrtc.aar")
@@ -208,15 +209,25 @@ def inspect_elf(data):
                 tables.append({"address_point": address_point,
                                "rtti_proxy": address_point + displacement,
                                "first_virtual_target": target})
-    if not types or not proxies or not tables:
-        raise ValueError("Relative RTTI chain not reproduced")
+    if len(locations) != 1 or len(types) != 1 or len(proxies) != 1 or len(tables) != 1:
+        raise ValueError("Relative RTTI chain is missing or ambiguous")
+    text = unique(".text")
+    def at(va, size):
+        offset = va - text["va"]
+        if offset < 0 or offset + size > text["size"]:
+            raise ValueError("Reviewed code outside text section")
+        return data[text["off"] + offset:text["off"] + offset + size]
+
+    ordering = controlflow.verify(at(hits[0]["va"], hits[0]["bytes"]), hits[0]["va"],
+                                  at(0xa9d04c, 76), tables[0]["address_point"])
     return {"elf": identity(data), "jni": hits[0],
             "aps2": {"section": packed[0]["name"], **identity(raw),
                      "relocations": len(rows), "relative_relocations": len(relative),
                      "all_bytes_consumed": True},
             "rtti_candidates": {"name_addresses": locations, "typeinfo_addresses": types,
                                 "proxy_addresses": proxies, "primary_vtable_candidates": tables},
-            "constructor_control_flow_proven_by_this_probe": False}
+            "normal_return_allocator_ordering": ordering,
+            "complete_native_control_flow_or_lifetime_proven": False}
 
 
 def collect(aar, fetch=source.retrieve):

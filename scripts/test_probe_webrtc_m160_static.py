@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Offline APS2 and exact identity regressions."""
 import unittest
+import struct
+import probe_webrtc_m160_controlflow as controlflow
 
 import probe_webrtc_m160_static as probe
 
@@ -60,6 +62,31 @@ class StaticTests(unittest.TestCase):
                           probe.source.allowed_requests())
             self.assertNotIn((probe.source.prior.CANDIDATES["M159"], path),
                              probe.source.allowed_requests())
+
+
+    def test_controlflow_conditional_bypass(self):
+        body = struct.pack("<IIII", 0x54000040, 0xd503201f, 0xd503201f, 0xd65f03c0)
+        graph = controlflow.cfg(body, 0x1000)
+        self.assertEqual(graph[0x1000], (0x1004, 0x1008))
+        self.assertIn(0x1008, controlflow.reachable(graph, 0x1000, omit=0x1004))
+
+    def test_controlflow_normal_return_calls_and_loop(self):
+        body = struct.pack("<IIII", 0x94000010, 0x35ffffe0, 0xd63f0100, 0xd65f03c0)
+        graph = controlflow.cfg(body, 0x1000)
+        self.assertEqual(graph[0x1000], (0x1004,))
+        self.assertEqual(graph[0x1004], (0x1008, 0x1000))
+        self.assertEqual(graph[0x1008], (0x100c,))
+        self.assertNotIn(0x100c, controlflow.reachable(graph, 0x1000, omit=0x1008))
+        self.assertEqual(controlflow.branch_target(0x1004, 0x17ffffff), 0x1000)
+
+    def test_controlflow_rejects_unknown_transfer_and_extent(self):
+        for word in (0xd61f0100, 0xd4000001, 0x14000002, 0x54000050):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                controlflow.cfg(struct.pack("<II", word, 0xd65f03c0), 0x1000)
+        with self.assertRaises(ValueError):
+            controlflow.cfg(b"x", 0x1000)
+        with self.assertRaises(ValueError):
+            controlflow.verify(b"\0" * 2348, 0x8e2664, b"\0" * 76, 0x158180)
 
 
 if __name__ == "__main__":

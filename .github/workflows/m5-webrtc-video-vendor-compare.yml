@@ -14,6 +14,7 @@ on:
       - "scripts/collect_webrtc_candidate_evidence.py"
       - "scripts/probe_webrtc_native_elf.py"
       - "scripts/probe_webrtc_m160_static.py"
+      - "scripts/probe_webrtc_m160_controlflow.py"
       - "scripts/test_probe_webrtc_m160_static.py"
       - "scripts/probe_webrtc_current_followup.py"
       - "scripts/probe_shiguredo_m157_d8.py"
