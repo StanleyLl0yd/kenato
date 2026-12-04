@@ -1,0 +1,3 @@
+# #38: historical SHA-256 of a public synthetic M3 test-vector invite token.
+# Exact commit/path/rule/line only; never suppress this rule or path globally.
+e426ce6cf24ea68dde57b65d95e420593b0f0a7f:docs/security/M3_TEST_VECTORS.md:generic-api-key:70
