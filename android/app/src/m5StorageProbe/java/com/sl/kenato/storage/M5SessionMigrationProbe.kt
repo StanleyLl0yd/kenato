@@ -50,12 +50,12 @@ internal object M5SessionMigrationProbe {
                 val newKeys = AndroidSessionPickleKeyBackend(SessionWrappingNamespace.EPOCH_BOUND)
                 val epochs = AndroidKeystoreSessionEpochKeyBackend()
                 val legacy = AtomicFileSessionStateStore(context, slot = SessionFileSlot.LEGACY)
-                val protected = AtomicFileSessionStateStore(
+                val epochFile = AtomicFileSessionStateStore(
                     context, EpochBoundSessionStateStore.MAX_PERSISTED_BYTES, SessionFileSlot.EPOCH_BOUND,
                 )
                 val contacts = SharedPreferencesContactStateStore(context)
                 val history = AtomicFileConversationHistoryStore(context)
-                val target = EpochBoundSessionStateStore(protected, epochs)
+                val target = EpochBoundSessionStateStore(epochFile, epochs)
                 // Never overwrite or reset existing state, even in the isolated probe.
                 check(!oldKeys.hasWrappingKey() && !newKeys.hasWrappingKey())
                 check(legacy.read() == null && target.read() == null)
@@ -133,7 +133,7 @@ internal object M5SessionMigrationProbe {
                 expectDenied { legacyRepository.currentState(owner) }
                 check(!oldKeys.hasWrappingKey() && newKeys.hasWrappingKey())
                 check(requireNotNull(legacy.read()).contentEquals(before))
-                val committedEnvelope = requireNotNull(protected.read())
+                val committedEnvelope = requireNotNull(epochFile.read())
                 val committedEpoch = epochs.epochIds().single()
                 pass("M02")
 
@@ -161,7 +161,7 @@ internal object M5SessionMigrationProbe {
                 check(restarted.state() == SessionActivationState.ACTIVE)
                 check(legacy.read() == null && !reopenedOld.hasWrappingKey())
                 check(reopenedEpochs.epochIds() == setOf(committedEpoch))
-                check(requireNotNull(protected.read()).contentEquals(committedEnvelope))
+                check(requireNotNull(epochFile.read()).contentEquals(committedEnvelope))
                 check(requireNotNull(contacts.read()).contentEquals(contactBytes))
                 check(requireNotNull(history.read()).contentEquals(historyBytes))
                 val repo = LocalSessionRepository(engine, reopenedNew, reopened)
@@ -189,9 +189,9 @@ internal object M5SessionMigrationProbe {
                 check(repo.pendingMessageHandoffs(owner).isEmpty())
                 val outgoing = "synthetic after upgrade".toByteArray()
                 val sent = repo.encrypt(owner, contact, outgoing)
-                val final = engine.decryptSession(reply.snapshot, sent.messageType, sent.ciphertext)
-                keysToErase.add(final.snapshot.pickleKey)
-                check(final.plaintext.contentEquals(outgoing))
+                val finalReceived = engine.decryptSession(reply.snapshot, sent.messageType, sent.ciphertext)
+                keysToErase.add(finalReceived.snapshot.pickleKey)
+                check(finalReceived.plaintext.contentEquals(outgoing))
                 check(requireNotNull(repo.currentState(owner)).sessions.single().sessionId == inbound.sessionId)
                 check(reopenedEpochs.epochIds().size == 1)
                 pass("M04")

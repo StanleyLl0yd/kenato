@@ -146,8 +146,12 @@ class LegacySessionUpgradeTest {
     fun failedLegacyRetirementRequiresExplicitVerifiedCompletionAfterRestart() {
         val f = ActivationFixture()
         f.source.failClear = true
+        val interrupted = f.activation()
         assertThrows(SessionStateException::class.java) {
-            f.activation().activate(f.fixture.owner, f.fixture.contacts)
+            interrupted.activate(f.fixture.owner, f.fixture.contacts)
+        }
+        assertThrows(SessionStateException::class.java) {
+            interrupted.finishRetirement(f.fixture.owner, f.fixture.contacts)
         }
         assertFalse(f.fixture.oldKeys.hasWrappingKey())
         assertTrue(f.fixture.newKeys.hasWrappingKey())
@@ -217,6 +221,28 @@ class LegacySessionUpgradeTest {
             f.activation().finishRetirement(f.fixture.owner, f.fixture.contacts)
         }
         assertArrayEquals(original, f.source.bytes)
+    }
+
+    @Test
+    fun recoveryWithBothWrappingAliasesRemainsBlocked() {
+        val f = ActivationFixture()
+        f.source.failClear = true
+        assertThrows(SessionStateException::class.java) {
+            f.activation().activate(f.fixture.owner, f.fixture.contacts)
+        }
+        f.source.failClear = false
+        f.fixture.oldKeys.allowProvision = true
+        f.fixture.oldKeys.ensureWrappingKey()
+        val source = requireNotNull(f.source.bytes).copyOf()
+        val target = requireNotNull(f.destination.bytes).copyOf()
+        assertThrows(SessionStateException::class.java) { f.activation().state() }
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(f.fixture.owner, f.fixture.contacts)
+        }
+        assertTrue(f.fixture.oldKeys.hasWrappingKey())
+        assertTrue(f.fixture.newKeys.hasWrappingKey())
+        assertArrayEquals(source, f.source.bytes)
+        assertArrayEquals(target, f.destination.bytes)
     }
 
     @Test

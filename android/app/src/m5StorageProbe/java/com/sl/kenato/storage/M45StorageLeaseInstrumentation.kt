@@ -101,13 +101,16 @@ class M45StorageLeaseInstrumentation : Instrumentation() {
             } finally {
                 firstLease.close()
             }
+            evidence.putString("storage_lease_probe", "PASS")
             M5SessionMigrationProbe.run(ctx, { current = it }, { evidence.putString(it, "PASS") })
             evidence.putString("session_migration_probe", "PASS")
-            evidence.putString("storage_lease_probe", "PASS")
             finish(Activity.RESULT_OK, evidence)
         } catch (_: Throwable) {
             evidence.putString(current, "FAIL")
-            evidence.putString("storage_lease_probe", "FAIL")
+            evidence.putString(
+                if (current.startsWith("M")) "session_migration_probe" else "storage_lease_probe",
+                "FAIL",
+            )
             finish(Activity.RESULT_CANCELED, evidence)
         }
     }
