@@ -63,20 +63,17 @@ internal class M5SessionStorage private constructor(private val context: Context
     fun repository(): LocalSessionRepository {
         lease.requireActive()
         check(!repositoryIssued) { "M3 repository owner already issued" }
-        try {
-            when (activation.state()) {
-                SessionActivationState.EMPTY -> requireNoRetainedContactsOrHistory()
-                SessionActivationState.ACTIVE -> Unit
-                SessionActivationState.LEGACY -> {
-                    setup = M5SessionSetupStatus.UPGRADE_REQUIRED
-                    throw SessionStateException("Explicit M3 storage upgrade required")
-                }
+        val state = try {
+            activation.state().also {
+                if (it == SessionActivationState.EMPTY) requireNoRetainedContactsOrHistory()
             }
         } catch (error: Exception) {
-            if (setup != M5SessionSetupStatus.UPGRADE_REQUIRED) {
-                setup = M5SessionSetupStatus.RECOVERY_REQUIRED
-            }
+            setup = M5SessionSetupStatus.RECOVERY_REQUIRED
             throw error
+        }
+        if (state == SessionActivationState.LEGACY) {
+            setup = M5SessionSetupStatus.UPGRADE_REQUIRED
+            throw SessionStateException("Explicit M3 storage upgrade required")
         }
         repositoryIssued = true
         setup = M5SessionSetupStatus.READY

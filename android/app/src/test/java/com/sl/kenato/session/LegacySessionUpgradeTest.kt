@@ -4,10 +4,14 @@ import com.sl.kenato.contact.ContactCrypto
 import com.sl.kenato.contact.ContactState
 import com.sl.kenato.contact.ContactStateCodec
 import com.sl.kenato.contact.PinnedContact
+import com.sl.kenato.messaging.ConversationHistoryRecord
+import com.sl.kenato.messaging.ConversationHistoryState
+import com.sl.kenato.messaging.ConversationHistoryStateCodec
 import com.sl.kenato.messaging.MessagingEnvelope
 import com.sl.kenato.messaging.MessagingPlaintext
 import com.sl.kenato.messaging.MessagingWire
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
 import java.security.spec.ECGenParameterSpec
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -160,6 +164,33 @@ class LegacySessionUpgradeTest {
         }
         assertFalse(f.fixture.newKeys.hasWrappingKey())
         assertEquals(SessionActivationState.LEGACY, f.activation().state())
+    }
+
+    @Test
+    fun retainedHistoryMustMatchOwnerAndContactPinWithoutRewrite() {
+        val f = Fixture()
+        val h = f.state.messageHandoffs.single()
+        val record = ConversationHistoryRecord(
+            h.localContactId, h.peerIdentityId, h.messageId, h.direction,
+            ConversationHistoryStateCodec.DELIVERY_STATE_PENDING_ACCEPTANCE,
+            h.encodedPlaintext, MessageDigest.getInstance("SHA-256").digest(h.encodedEnvelope),
+        )
+        val history = ConversationHistoryStateCodec.encode(ConversationHistoryState(f.owner, listOf(record)))
+        val unchanged = history.copyOf()
+        M5SessionStorage.validateRetainedHistory(f.owner, f.contacts, history)
+        assertArrayEquals(unchanged, history)
+        assertThrows(SessionStateException::class.java) {
+            M5SessionStorage.validateRetainedHistory(f.owner, null, history)
+        }
+        assertThrows(SessionStateException::class.java) {
+            M5SessionStorage.validateRetainedHistory(ByteArray(32) { 0x7f }, null, history)
+        }
+        val wrongContact = ConversationHistoryStateCodec.encode(
+            ConversationHistoryState(f.owner, listOf(record.copy(localContactId = ByteArray(16) { 0x7f }))),
+        )
+        assertThrows(SessionStateException::class.java) {
+            M5SessionStorage.validateRetainedHistory(f.owner, f.contacts, wrongContact)
+        }
     }
 
     private class ActivationFixture {

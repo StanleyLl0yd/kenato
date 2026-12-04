@@ -230,7 +230,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         }
     }
 
-    fun stopMessaging() = launchOperation("Messaging transport stopped") {
+    fun stopMessaging() = launchOperation("Messaging transport stopped", requiresReadyStorage = false) {
         runtime?.stopMessaging()
         if (!preferences.edit().putBoolean(KEY_MESSAGING_ENABLED, false).commit()) {
             throw IllegalStateException("Unable to persist messaging state")
@@ -289,7 +289,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         }
 
     fun revokeVoiceCapability(peerIdentityId: String, onReset: () -> Unit = {}) =
-        launchOperation("Local call approval and pending challenge cleared", onSuccess = onReset) {
+        launchOperation("Local call approval and pending challenge cleared", onSuccess = onReset, requiresReadyStorage = false) {
             // No service origin, healthy transport or active runtime is required
             // for explicit local denial. Serialize with grants and WSS callbacks.
             processGate.localRevocation {
