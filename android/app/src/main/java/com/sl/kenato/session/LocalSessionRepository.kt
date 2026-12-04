@@ -997,7 +997,14 @@ internal class LocalSessionRepository(
                 LocalSessionRepository(
                     engine = JniSessionEngine(),
                     keyBackend = AndroidSessionPickleKeyBackend(),
-                    stateStore = AtomicFileSessionStateStore(applicationContext),
+                    stateStore = if (applicationContext.packageName == "com.sl.kenato.m160voice") {
+                        EpochBoundSessionStateStore(
+                            AtomicFileSessionStateStore(applicationContext, EpochBoundSessionStateStore.MAX_PERSISTED_BYTES),
+                            AndroidKeystoreSessionEpochKeyBackend(),
+                        )
+                    } else {
+                        AtomicFileSessionStateStore(applicationContext)
+                    },
                 )
             }
         }

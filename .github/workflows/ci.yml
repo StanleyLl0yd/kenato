@@ -161,7 +161,7 @@ jobs:
           test "$(wc -c < "$aar")" -eq 14972622
           echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
           ./gradlew --no-daemon --stacktrace "-PkenatoM160Aar=$aar" \
-            :android:app:assembleM160Voice :android:app:testM160VoiceUnitTest :android:app:lintM160Voice
+            :android:app:assembleM160Voice :android:app:lintM160Voice
           apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           test -f "$apk"

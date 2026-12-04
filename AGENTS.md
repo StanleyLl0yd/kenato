@@ -53,6 +53,16 @@ Kenato 1.0 is intentionally narrow:
 
 Do not add phone-number identity, email identity, address-book upload, public user search, groups, video, file transfer, cloud history, or multi-device synchronization unless an explicit milestone or owner instruction requires it.
 
+## Product delivery and working environment
+
+The next usable release is the primary objective. M5 targets v0.0.5 (or the next unused numeric version): a real verified two-phone foreground audio call and retained encrypted messaging. M160.8195.0.0 is the selected integration candidate; freeze its exact AAR digest and reuse #172/#88 evidence. #217 is the active implementation path; consolidate suitable existing #212/#215/#118/#170/#171/#179 changes instead of multiplying research branches. Resolve demonstrated release blockers and conduct early practical acceptance. Do not independently re-audit WebRTC or investigate unrelated upstream code without a concrete material Kenato risk. Selection is not independent native/security/legal approval. Required consent, authentication, continuity, replay, physical, and repository-wide release gates remain in force.
+
+Work product-first: roughly 60% implementation/integration, 25% security/reliability, 10% testing/release and 5% necessary documentation/research after critical blockers; these are priorities, not limits on security work. Prefer a working end-to-end path to more prototypes. Group coherent changes and reuse valid tests and audits. Explicitly requested full audits and final repository-wide release verification retain their complete scope. Never call a static check or compilation a working call.
+
+Browser ChatGPT sessions may alternate between Windows and macOS. GitHub is canonical; inspect exact branch/PR/check state before resuming, use connected tools for supported operations and GitHub Actions for reproducible verification. Never assume a persistent checkout, local terminal, device, signing secret or infrastructure access. Record durable decisions in existing documents/issues. Supply compact cross-chat handoffs before context loss. Communicate with the owner in Russian; repository technical material in English.
+
+The owner authorizes routine release preparation and publication when the existing release gates are satisfied. Perform eligible merges and releases without repeated confirmation; do not bypass protections, invent approval, or assume store/host access. Ask only for genuinely required physical actions, independent review, inaccessible operations or separate authorization.
+
 ## Core invariants
 
 These are critical project invariants and must not be weakened without an explicit owner decision and corresponding security/architecture review.
@@ -69,7 +79,7 @@ These are critical project invariants and must not be weakened without an explic
 ## Engineering rules
 
 - Keep `main` buildable and releasable.
-- Use short-lived branches and small pull requests.
+- Use short-lived branches and coherent, reviewable pull requests; group related work to avoid needless serial CI.
 - Every behavior change requires appropriate tests.
 - Protocol changes require compatibility consideration and test vectors where applicable.
 - Security-sensitive changes require explicit security impact notes.

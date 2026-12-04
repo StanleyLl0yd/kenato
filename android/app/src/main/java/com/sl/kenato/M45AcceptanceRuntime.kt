@@ -1,6 +1,14 @@
 package com.sl.kenato
 
 import android.content.Context
+import com.sl.kenato.call.AndroidKeystoreVoiceSemanticPayloadCipher
+import com.sl.kenato.call.AtomicFileVoiceSemanticEncryptedStore
+import com.sl.kenato.call.AtomicFileVoiceSignalReplayStore
+import com.sl.kenato.call.DurableVoiceSemanticEventRepository
+import com.sl.kenato.call.VoiceInboundHandoffRecovery
+import com.sl.kenato.call.VoiceInboundPersistenceFacade
+import com.sl.kenato.call.VoiceOutboundHandoffRecovery
+import com.sl.kenato.call.VoiceSignalReplayJournal
 import com.sl.kenato.contact.ContactRepository
 import com.sl.kenato.diagnostics.M45DiagnosticJournal
 import com.sl.kenato.contact.PinnedContact
@@ -382,9 +390,23 @@ private class AndroidM45MessagingBoundary(
     private val identityRepository = LocalIdentityRepository.create(context)
     private val diagnosticJournal = M45DiagnosticJournal(context)
     private val history = ConversationHistoryRepository(AtomicFileConversationHistoryStore(context))
+    private val handoffs = LocalMessagingSessionHandoffRepository(sessionRepository)
+    private val candidate = context.applicationContext.packageName == "com.sl.kenato.m160voice"
+    private val voiceReplay = if (candidate) VoiceSignalReplayJournal(AtomicFileVoiceSignalReplayStore(context)) else null
+    private val voiceSemantic = if (candidate) DurableVoiceSemanticEventRepository(
+        AtomicFileVoiceSemanticEncryptedStore(context), AndroidKeystoreVoiceSemanticPayloadCipher(),
+    ) else null
+    private val voiceRecovery = voiceReplay?.let(::VoiceInboundHandoffRecovery)
+    private val voicePersistence = voiceRecovery?.let {
+        VoiceInboundPersistenceFacade(it, requireNotNull(voiceSemantic))
+    }
     private val recovery = MessagingRecoveryCoordinator(
-        sessions = LocalMessagingSessionHandoffRepository(sessionRepository),
+        sessions = handoffs,
         history = history,
+        voice = voiceRecovery,
+        voiceSink = voiceSemantic,
+        verifiedVoiceAcks = voicePersistence,
+        outboundVoice = if (candidate) VoiceOutboundHandoffRecovery(handoffs) else null,
     )
     private val scheduler = ExecutorMessagingRetryScheduler()
     private val gatedScheduler = SerializedMessagingRetryScheduler(scheduler, processGate) {
@@ -400,6 +422,7 @@ private class AndroidM45MessagingBoundary(
         inbound = DurableMessagingInboundDeliveryHandler(
             sessions = LocalMessagingInboundSessionDriver(sessionRepository),
             history = history,
+            voice = voicePersistence,
         ),
         scheduler = gatedScheduler,
         diagnostics = diagnosticJournal::record,
