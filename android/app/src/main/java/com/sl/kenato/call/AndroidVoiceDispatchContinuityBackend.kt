@@ -146,7 +146,7 @@ internal class AndroidKeystoreVoiceDispatchLedgerEpochKeys(context: Context) : V
         const val HEX = "0123456789abcdef"
         const val IV_BYTES = 12
         const val TAG_BYTES = 16
-        const val MAX_PLAINTEXT_BYTES = 70 * 1024
+        const val MAX_PLAINTEXT_BYTES = 80 * 1024
         const val MAX_ENVELOPE_BYTES = MAX_PLAINTEXT_BYTES + IV_BYTES + TAG_BYTES
         val AAD_PREFIX = "KENATO-M5-DISPATCH-EPOCH-V1\u0000".toByteArray(Charsets.UTF_8)
         val EPOCH_PATTERN = Regex("[0-9a-f]{32}")
@@ -218,7 +218,7 @@ internal class AndroidAtomicFileVoiceDispatchLedgerRawStore(context: Context) : 
     }
 
     private companion object {
-        const val MAX_FILE_BYTES = 70 * 1024
+        const val MAX_FILE_BYTES = 80 * 1024
 
     }
 }

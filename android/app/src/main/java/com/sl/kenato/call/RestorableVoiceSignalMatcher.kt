@@ -74,7 +74,8 @@ internal class RestorableVoiceSignalMatcher(
         if (!replay.claimLiveDispatchPermit(ownerIdentityId, matched.permit, nowEpochSeconds)) {
             return null
         }
-        if (!continuity.claim(ownerIdentityId, matched.permit)) return null
+        if (!continuity.claim(ownerIdentityId, matched.permit, nowEpochSeconds,
+                matched.signal.expiresAtEpochSeconds)) return null
 
         // A separately encrypted semantic file may change after the initial
         // matcher snapshot but before the KDL1/fsync commitment. Never return

@@ -49,6 +49,8 @@ internal class VoiceDispatchContinuityLedger(
     fun claim(
         ownerIdentityId: ByteArray,
         permit: VoiceSignalReplayDispatchPermit,
+        nowEpochSeconds: Long,
+        expiresAtEpochSeconds: Long,
     ): Boolean = synchronized(WRITE_LOCK) {
         requireHealthy()
         requireOwner(ownerIdentityId)
@@ -58,22 +60,35 @@ internal class VoiceDispatchContinuityLedger(
         if (current != null && !MessageDigest.isEqual(current.second.owner, ownerIdentityId)) {
             throw VoiceSignalReplayException("Durable dispatch ledger belongs to a different identity")
         }
-        val prior = current?.second?.claims?.singleOrNull {
+        if (nowEpochSeconds <= 0 || expiresAtEpochSeconds <= 0 ||
+            nowEpochSeconds < (current?.second?.clockFloor ?: 0L)
+        ) {
+            throw VoiceSignalReplayException("Invalid or regressed dispatch clock")
+        }
+        if (expiresAtEpochSeconds <= nowEpochSeconds) return@synchronized false
+        val liveClaims = current?.second?.claims.orEmpty().filter {
+            it.expiresAtEpochSeconds > nowEpochSeconds
+        }
+        val prior = liveClaims.singleOrNull {
             MessageDigest.isEqual(it.messageKey, keyDigest)
         }
         if (prior != null) {
-            if (!MessageDigest.isEqual(prior.permitBinding, binding)) {
+            if (!MessageDigest.isEqual(prior.permitBinding, binding) ||
+                prior.expiresAtEpochSeconds != expiresAtEpochSeconds
+            ) {
                 throw VoiceSignalReplayException(
                     "Conflicting authenticated metadata for already claimed voice message id"
                 )
             }
             return@synchronized false
         }
-        val oldClaims = current?.second?.claims.orEmpty()
-        if (oldClaims.size >= MAX_CLAIMS) {
-            throw VoiceSignalReplayException("Durable dispatch ledger is full; refuse further effects")
+        if (liveClaims.size >= MAX_CLAIMS) {
+            throw VoiceSignalReplayException("Durable dispatch ledger live capacity is full")
         }
-        val next = State(ownerIdentityId.copyOf(), oldClaims + ClaimRecord(keyDigest, binding))
+        // The authenticated floor and retired epoch prevent expired claims from
+        // becoming live again through a wall-clock or file-only rollback.
+        val next = State(ownerIdentityId.copyOf(), nowEpochSeconds,
+            liveClaims + ClaimRecord(keyDigest, binding, expiresAtEpochSeconds))
         val plaintext = encode(next)
         val previousEpoch = current?.first
         // Even a throwing createEpoch() can have left a new durable key behind.
@@ -102,10 +117,12 @@ internal class VoiceDispatchContinuityLedger(
                 ?: throw VoiceSignalReplayException("Committed dispatch ledger disappeared")
             if (verified.first != fresh ||
                 !MessageDigest.isEqual(verified.second.owner, ownerIdentityId) ||
+                verified.second.clockFloor != next.clockFloor ||
                 verified.second.claims.size != next.claims.size ||
                 verified.second.claims.zip(next.claims).any { (a, b) ->
                     !MessageDigest.isEqual(a.messageKey, b.messageKey) ||
-                        !MessageDigest.isEqual(a.permitBinding, b.permitBinding)
+                        !MessageDigest.isEqual(a.permitBinding, b.permitBinding) ||
+                        a.expiresAtEpochSeconds != b.expiresAtEpochSeconds
                 }
             ) {
                 throw VoiceSignalReplayException("Dispatch ledger final verification failed")
@@ -118,6 +135,7 @@ internal class VoiceDispatchContinuityLedger(
         }
     }
 
+    /** Reports retained claims only; expired records may be pruned by a later commit. */
     @Synchronized
     fun hasClaim(ownerIdentityId: ByteArray, permit: VoiceSignalReplayDispatchPermit): Boolean =
         synchronized(WRITE_LOCK) {
@@ -239,18 +257,24 @@ internal class VoiceDispatchContinuityLedger(
         }
     }
 
-    /** One message key is claimable once, independent of its forged call/digest fields. */
-    private data class ClaimRecord(val messageKey: ByteArray, val permitBinding: ByteArray)
-    private data class State(val owner: ByteArray, val claims: List<ClaimRecord>)
+    /** A live message key is claimable once, independent of conflicting call/digest fields. */
+    private data class ClaimRecord(
+        val messageKey: ByteArray,
+        val permitBinding: ByteArray,
+        val expiresAtEpochSeconds: Long,
+    )
+    private data class State(val owner: ByteArray, val clockFloor: Long, val claims: List<ClaimRecord>)
 
     private fun encode(state: State): ByteArray = ByteArrayOutputStream().use { bytes ->
         DataOutputStream(bytes).use { output ->
             output.write(STATE_MAGIC)
             output.write(state.owner)
+            output.writeLong(state.clockFloor)
             output.writeInt(state.claims.size)
             state.claims.forEach {
                 output.write(it.messageKey)
                 output.write(it.permitBinding)
+                output.writeLong(it.expiresAtEpochSeconds)
             }
         }
         bytes.toByteArray()
@@ -268,6 +292,8 @@ internal class VoiceDispatchContinuityLedger(
                 }
                 val owner = ByteArray(OWNER_BYTES).also(input::readFully)
                 requireOwner(owner)
+                val clockFloor = input.readLong()
+                if (clockFloor <= 0) throw VoiceSignalReplayException("Invalid dispatch clock floor")
                 val count = input.readInt()
                 if (count !in 1..MAX_CLAIMS || input.available() != count * CLAIM_RECORD_BYTES) {
                     throw VoiceSignalReplayException("Protected dispatch claim count invalid")
@@ -276,12 +302,13 @@ internal class VoiceDispatchContinuityLedger(
                 val claims = List(count) {
                     val key = ByteArray(DIGEST_BYTES).also(input::readFully)
                     val binding = ByteArray(DIGEST_BYTES).also(input::readFully)
-                    if (!seen.add(key.toList())) {
-                        throw VoiceSignalReplayException("Duplicate message key in protected ledger")
+                    val expiry = input.readLong()
+                    if (!seen.add(key.toList()) || expiry <= clockFloor) {
+                        throw VoiceSignalReplayException("Invalid or duplicate protected dispatch claim")
                     }
-                    ClaimRecord(key, binding)
+                    ClaimRecord(key, binding, expiry)
                 }
-                State(owner, claims)
+                State(owner, clockFloor, claims)
             }
         } catch (error: VoiceSignalReplayException) {
             throw error
@@ -295,18 +322,18 @@ internal class VoiceDispatchContinuityLedger(
     private companion object {
         val WRITE_LOCK = Any()
         val MAGIC = "KDL1".toByteArray(Charsets.US_ASCII)
-        val STATE_MAGIC = "KDC2".toByteArray(Charsets.US_ASCII)
+        val STATE_MAGIC = "KDC3".toByteArray(Charsets.US_ASCII)
         val PERMIT_DOMAIN = "KENATO-M5-DISPATCH-PERMIT-V1\u0000".toByteArray(Charsets.UTF_8)
         val MESSAGE_KEY_DOMAIN = "KENATO-M5-DISPATCH-MESSAGE-V1\u0000".toByteArray(Charsets.UTF_8)
         val AAD_DOMAIN = "KENATO-M5-DISPATCH-EPOCH-V1\u0000".toByteArray(Charsets.UTF_8)
         val EPOCH_ID = Regex("[0-9a-f]{32}")
-        const val VERSION: Byte = 1
+        const val VERSION: Byte = 2
         const val OWNER_BYTES = 32
         const val MESSAGE_BYTES = 16
         const val DIGEST_BYTES = 32
         const val MAX_CLAIMS = 1024
-        const val STATE_HEADER_BYTES = 4 + OWNER_BYTES + 4
-        const val CLAIM_RECORD_BYTES = 2 * DIGEST_BYTES
+        const val STATE_HEADER_BYTES = 4 + OWNER_BYTES + 8 + 4
+        const val CLAIM_RECORD_BYTES = 2 * DIGEST_BYTES + 8
         const val MAX_STATE_BYTES = STATE_HEADER_BYTES + MAX_CLAIMS * CLAIM_RECORD_BYTES
         const val HEADER_BYTES = 4 + 1 + 32
         const val MIN_CIPHERTEXT_BYTES = 12 + 16 + STATE_HEADER_BYTES + CLAIM_RECORD_BYTES

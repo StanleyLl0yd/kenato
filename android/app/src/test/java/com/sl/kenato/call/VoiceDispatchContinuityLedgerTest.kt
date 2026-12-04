@@ -255,6 +255,43 @@ class VoiceDispatchContinuityLedgerTest {
         }
     }
 
+    @Test
+    fun expiredClaimsDoNotExhaustLifetimeCapacityAndCannotReviveAfterClockRollback() {
+        val f = Fixture()
+        val first = permit(1)
+        assertTrue(f.ledger.claim(OWNER, first, NOW, NOW + 60))
+        val oldFile = f.raw.bytes!!.clone()
+        for (i in 2..1030) {
+            val now = NOW + i * 61L
+            assertTrue(f.ledger.claim(OWNER, permit(i), now, now + 60))
+        }
+        val latest = NOW + 1030 * 61L
+        assertFalse(f.newLedger().hasClaim(OWNER, first))
+        assertFalse(f.newLedger().claim(OWNER, first, latest, NOW + 60))
+        assertThrows(VoiceSignalReplayException::class.java) {
+            f.newLedger().claim(OWNER, first, NOW + 1, NOW + 60)
+        }
+        f.raw.bytes = oldFile
+        assertThrows(VoiceSignalReplayException::class.java) {
+            f.newLedger().claim(OWNER, first, NOW + 1, NOW + 60)
+        }
+    }
+
+    @Test
+    fun liveClaimCannotChangeItsAuthenticatedExpiry() {
+        val f = Fixture()
+        val p = permit()
+        assertTrue(f.ledger.claim(OWNER, p, NOW, NOW + 60))
+        assertThrows(VoiceSignalReplayException::class.java) {
+            f.newLedger().claim(OWNER, p, NOW + 1, NOW + 61)
+        }
+    }
+
+    private fun VoiceDispatchContinuityLedger.claim(
+        owner: ByteArray,
+        permit: VoiceSignalReplayDispatchPermit,
+    ): Boolean = claim(owner, permit, NOW, NOW + 60)
+
     private class Fixture {
         val raw = MemoryRaw()
         val keys = Keys()
@@ -325,6 +362,7 @@ class VoiceDispatchContinuityLedgerTest {
         }
 
     private companion object {
+        const val NOW = 1_780_000_000L
         val OWNER = ByteArray(32) { 1 }
         val PEER = ByteArray(32) { 2 }
     }
