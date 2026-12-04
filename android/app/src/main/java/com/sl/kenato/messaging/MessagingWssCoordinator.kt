@@ -558,20 +558,22 @@ internal class MessagingWssCoordinator(
             if (dispatchTime < preflightTime) {
                 throw MessagingWssException("M4/M5 outbound clock regressed before socket dispatch")
             }
-            if (dispatchTime >= envelope.expiresAtEpochSeconds) {
-                // The key is not in flight on this socket yet. Terminalize it while
-                // holding the transport lifecycle lock, not after socket enqueueing.
-                if (!recovery.expireOutboundIfDue(
-                        ownerIdentityId = owner,
-                        peerIdentityId = recovered.peerIdentityId,
-                        messageId = recovered.messageId,
-                        nowEpochSeconds = dispatchTime,
-                    )
-                ) {
+            if (dispatchTime >= envelope.expiresAtEpochSeconds || recovered.requiresLiveVoiceAdmission) {
+                // Recheck the current voice owner immediately before dispatch.
+                // This key has not been enqueued on this socket.
+                val terminal = recovery.expireOutboundIfDue(
+                    ownerIdentityId = owner,
+                    peerIdentityId = recovered.peerIdentityId,
+                    messageId = recovered.messageId,
+                    nowEpochSeconds = dispatchTime,
+                )
+                if (terminal) {
+                    activeStagedSends--
+                    return@forEach
+                }
+                if (dispatchTime >= envelope.expiresAtEpochSeconds) {
                     throw MessagingWssException("Expired M4/M5 send was not durably terminalized")
                 }
-                activeStagedSends--
-                return@forEach
             }
             if (sentThisConnection.add(key)) {
                 if (!socket.sendBinary(encoded)) {

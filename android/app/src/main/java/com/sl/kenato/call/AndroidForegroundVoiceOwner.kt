@@ -39,6 +39,9 @@ internal class AndroidForegroundVoiceOwner(
     private var pendingAction = false
     private var fatal = false
     private var engine: ForegroundVoiceCallExecution? = null
+    private var liveMessage: ByteArray? = null
+    private var terminal: DeferredTerminal? = null
+    private data class DeferredTerminal(val key: VoiceCallKey, val kind: VoiceSignalKind, val deadline: Long)
     private var permission: () -> Boolean = { false }
 
     fun start() {
@@ -53,6 +56,8 @@ internal class AndroidForegroundVoiceOwner(
         running = false
         generation++
         pendingAction = false
+        liveMessage = null
+        terminal = null
         handler.removeCallbacksAndMessages(this)
         val previous = engine
         engine = null
@@ -74,7 +79,7 @@ internal class AndroidForegroundVoiceOwner(
     fun failed(): Boolean = fatal || engine?.failure == true
 
     fun dial(peer: ByteArray) {
-        check(live() && mic() && snapshot().phase == VoiceCallPhase.IDLE)
+        check(live() && mic() && snapshot().phase == VoiceCallPhase.IDLE && terminal == null)
         enqueue { it.dial(peer.copyOf()) }
     }
 
@@ -92,7 +97,11 @@ internal class AndroidForegroundVoiceOwner(
                 synchronized(gate) {
                     if (epoch != generation || !running || closed) return@synchronized
                     pendingAction = false
-                    try { action(requireNotNull(engine)) } catch (_: Exception) { abort() }
+                    try {
+                        if (!live()) return@synchronized
+                        val current = engine ?: create(identity()).also { engine = it }
+                        action(current)
+                    } catch (_: Exception) { abort() }
                 }
             }, this, SystemClock.uptimeMillis())) {
             pendingAction = false
@@ -109,6 +118,18 @@ internal class AndroidForegroundVoiceOwner(
                             val owner = identity()
                             val current = engine ?: create(owner).also { engine = it }
                             current.tick()
+                            terminal?.let { deferred ->
+                                if (SystemClock.elapsedRealtime() >= deferred.deadline) {
+                                    terminal = null
+                                } else if (!hasPendingVoice(owner)) {
+                                    terminal = null
+                                    if (runCatching {
+                                            guard.requireEligiblePeer(owner, Base64.getUrlDecoder().decode(deferred.key.peerIdentityId))
+                                        }.isSuccess) {
+                                        stageAndFlush(owner, deferred.key, deferred.kind, ByteArray(0))
+                                    }
+                                }
+                            }
                             val now = Instant.now().epochSecond
                             matcher.restorableCandidates(owner, now).asSequence()
                                 .filter { it.kind != VoiceSignalKind.ICE_CANDIDATE &&
@@ -119,6 +140,8 @@ internal class AndroidForegroundVoiceOwner(
                                     current.receive(signal.senderIdentityId, signal.messageId)
                                 }
                         } else {
+                            liveMessage = null
+                            terminal = null
                             engine?.close()
                             engine = null
                         }
@@ -141,13 +164,14 @@ internal class AndroidForegroundVoiceOwner(
                 // No second in-flight voice ratchet advance. Terminal signals are
                 // best-effort while a prior offer/answer is pending; local stop wins.
                 if (kind !in setOf(VoiceSignalKind.OFFER, VoiceSignalKind.ANSWER) && hasPendingVoice(owner)) {
-                    Unit
-                } else {
-                    val decoder = Base64.getUrlDecoder()
-                    stage.stage(owner, decoder.decode(key.peerIdentityId), decoder.decode(key.callId),
-                        kind, body, 90)
+                    if (terminal == null || kind == VoiceSignalKind.HANGUP || kind == VoiceSignalKind.REJECT) {
+                        terminal = DeferredTerminal(key, kind, SystemClock.elapsedRealtime() + 10_000L)
+                    }
+                    // If the previous offer never left this socket, retire it now.
+                    // An already-enqueued message waits for its authenticated ACK.
                     flush()
-                    check(transportReady())
+                } else {
+                    stageAndFlush(owner, key, kind, body)
                 }
             },
             mediaFactory = { authorization, description, status ->
@@ -155,6 +179,32 @@ internal class AndroidForegroundVoiceOwner(
             },
             teardownFailed = { fatal = true; gate.poison() },
         )
+    }
+
+    /** Only the exact ciphertext staged during this live foreground owner may be retried. */
+    fun mayDispatch(signal: VoiceSignalPlaintext): Boolean {
+        if (!live() || liveMessage?.contentEquals(signal.messageId) != true ||
+            !signal.senderIdentityId.contentEquals(identity())) return false
+        if (!runCatching { guard.requireEligiblePeer(signal.senderIdentityId, signal.recipientIdentityId) }.isSuccess) {
+            return false
+        }
+        if (signal.kind == VoiceSignalKind.OFFER || signal.kind == VoiceSignalKind.ANSWER) {
+            val encoder = Base64.getUrlEncoder().withoutPadding()
+            return engine?.snapshot()?.active == VoiceCallKey(
+                encoder.encodeToString(signal.callId), encoder.encodeToString(signal.recipientIdentityId),
+            ) && mic()
+        }
+        return true
+    }
+
+    private fun stageAndFlush(owner: ByteArray, key: VoiceCallKey, kind: VoiceSignalKind, body: ByteArray) {
+        check(live() && identity().contentEquals(owner))
+        val decoder = Base64.getUrlDecoder()
+        val staged = stage.stage(owner, decoder.decode(key.peerIdentityId), decoder.decode(key.callId),
+            kind, body, 90)
+        liveMessage = staged.messageId.copyOf()
+        flush()
+        check(transportReady())
     }
 
     private fun live(): Boolean = running && !closed && !fatal && foreground() &&
@@ -165,6 +215,8 @@ internal class AndroidForegroundVoiceOwner(
 
     private fun abort() {
         fatal = true
+        liveMessage = null
+        terminal = null
         engine?.close()
         engine = null
     }

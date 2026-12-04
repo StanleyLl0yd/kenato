@@ -15,6 +15,7 @@ internal data class MessagingRecoveredSend(
     val peerIdentityId: ByteArray,
     val messageId: ByteArray,
     val encodedEnvelope: ByteArray,
+    val requiresLiveVoiceAdmission: Boolean = false,
 )
 
 internal data class MessagingRecoveredAck(

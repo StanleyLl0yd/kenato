@@ -14,6 +14,7 @@ import com.sl.kenato.call.VoiceCallSnapshot
 import com.sl.kenato.call.VoiceDispatchContinuityLedger
 import com.sl.kenato.call.VoiceOutboundCapabilityGuard
 import com.sl.kenato.call.VoiceOutboundHandoffStager
+import com.sl.kenato.call.VoiceSignalPlaintext
 import com.sl.kenato.contact.ContactLocalState
 import com.sl.kenato.session.SessionStateCodec
 import com.sl.kenato.call.AndroidKeystoreVoiceSemanticPayloadCipher
@@ -438,7 +439,7 @@ private class AndroidM45MessagingBoundary(
         voice = voiceRecovery,
         voiceSink = voiceSemantic,
         verifiedVoiceAcks = voicePersistence,
-        outboundVoice = if (candidate) VoiceOutboundHandoffRecovery(handoffs) else null,
+        outboundVoice = if (candidate) VoiceOutboundHandoffRecovery(handoffs, ::mayDispatchVoice) else null,
     )
     private val scheduler = ExecutorMessagingRetryScheduler()
     private val gatedScheduler = SerializedMessagingRetryScheduler(scheduler, processGate) {
@@ -502,6 +503,8 @@ private class AndroidM45MessagingBoundary(
             flush = wss::flushDurableWork,
         )
     } else null
+
+    private fun mayDispatchVoice(signal: VoiceSignalPlaintext): Boolean = voiceOwner?.mayDispatch(signal) == true
 
     override fun start() {
         wss.start()
