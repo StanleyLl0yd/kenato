@@ -19,7 +19,8 @@ use jni::{
 };
 use kenato_session_engine::{
     create_account, create_inbound_session, create_outbound_session, decrypt_session,
-    encrypt_session, generate_account_one_time_keys, inspect_account, mark_account_keys_published,
+    encrypt_session, generate_account_one_time_keys, inspect_account, inspect_session,
+    mark_account_keys_published,
     AccountMutation, AccountPublicState, DecryptResult, EncryptResult, EncryptedSnapshot,
     EngineError, InboundSessionResult, OutboundSessionResult, MAX_ACCOUNT_SNAPSHOT_BYTES,
     MAX_OLM_MESSAGE_BYTES, MAX_PLAINTEXT_BYTES, MAX_SESSION_SNAPSHOT_BYTES, PICKLE_KEY_BYTES,
@@ -401,6 +402,24 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createInbo
             message_type,
             &message,
         )?)
+    })
+}
+
+#[allow(non_snake_case)]
+#[no_mangle]
+pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_inspectSession(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    session_ciphertext: JByteArray<'_>,
+    session_pickle_key: JByteArray<'_>,
+) -> jbyteArray {
+    run_bridge(env, |env| {
+        let ciphertext = read_snapshot_text(env, &session_ciphertext, MAX_SESSION_SNAPSHOT_BYTES)?;
+        let pickle_key = read_secret_pickle_key(env, &session_pickle_key)?;
+        let session_id = inspect_session(&ciphertext, pickle_key.as_slice())?;
+        let mut output = begin_response();
+        write_string(&mut output, &session_id)?;
+        Ok(output)
     })
 }
 

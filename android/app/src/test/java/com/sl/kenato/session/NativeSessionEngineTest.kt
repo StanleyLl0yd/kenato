@@ -35,6 +35,22 @@ class NativeSessionEngineTest {
     }
 
     @Test
+    fun inspectedSessionIdRequiresExactVersionedBoundedResponse() {
+        val valid = message { u32(1); sized("session-id".toByteArray()) }
+        assertEquals("session-id", NativeSessionCodec.decodeSessionId(valid))
+        for (invalid in listOf(
+            valid + byteArrayOf(0),
+            message { u32(2); sized("session-id".toByteArray()) },
+            message { u32(1); sized(ByteArray(0)) },
+            message { u32(1); sized(ByteArray(129)) },
+        )) {
+            assertThrows(NativeSessionException::class.java) {
+                NativeSessionCodec.decodeSessionId(invalid)
+            }
+        }
+    }
+
+    @Test
     fun outboundResponseRequiresPreKeyMessageType() {
         val encoded = message {
             u32(1)

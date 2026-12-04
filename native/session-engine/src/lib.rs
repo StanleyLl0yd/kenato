@@ -351,6 +351,11 @@ pub fn create_inbound_session(
     })
 }
 
+/// Authenticate and inspect an existing session without advancing its ratchet.
+pub fn inspect_session(ciphertext: &str, pickle_key: &[u8]) -> Result<String, EngineError> {
+    Ok(load_session(ciphertext, pickle_key)?.session_id())
+}
+
 /// Encrypt one bounded opaque application payload using an existing Olm session.
 ///
 /// The returned advanced session snapshot must be durably committed before the
@@ -644,6 +649,19 @@ mod tests {
         )?;
         assert_eq!(inbound.plaintext, b"kenato-control");
         assert_eq!(outbound.session_id, inbound.session_id);
+        assert_eq!(
+            inspect_session(outbound.session.ciphertext(), outbound.session.pickle_key())?,
+            outbound.session_id
+        );
+        assert_eq!(
+            inspect_session(inbound.session.ciphertext(), inbound.session.pickle_key())?,
+            inbound.session_id
+        );
+        let wrong_key = [0u8; PICKLE_KEY_BYTES];
+        assert!(matches!(
+            inspect_session(outbound.session.ciphertext(), &wrong_key),
+            Err(EngineError::InvalidSessionState)
+        ));
 
         let reply = encrypt_session(
             inbound.session.ciphertext(),
