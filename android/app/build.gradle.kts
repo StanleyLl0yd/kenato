@@ -1,5 +1,6 @@
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -34,6 +35,7 @@ check(!m160Enabled || !hasAnyReleaseSigning) { "M160 candidate cannot access rel
 check(!m160Enabled || providers.gradleProperty("kenatoM5StorageProbe").orNull != "true")
 val m160ExpectedSha = "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5"
 val m160ExpectedSize = 14972622L
+val m160NoticePath = layout.buildDirectory.dir("generated/m160VoiceAssets").get().asFile.absolutePath
 
 android {
     namespace = "com.sl.kenato"
@@ -112,6 +114,7 @@ android {
     }
 
     sourceSets {
+        if (m160Enabled) getByName("m160Voice").assets.directories.add(m160NoticePath)
         getByName("main") {
             // The native build is an explicit CI/release prerequisite, so this is a static input.
             // Resolve the Provider before passing it to AGP's legacy source-set API: AGP 9 expects
@@ -138,7 +141,11 @@ if (m160Aar != null) {
         val artifact = m160Aar.absolutePath
         val expectedSize = m160ExpectedSize
         val expectedSha = m160ExpectedSha
+        val noticeRoot = m160NoticePath
         inputs.file(artifact)
+        inputs.property("expectedSha", expectedSha)
+        inputs.property("expectedSize", expectedSize)
+        outputs.dir(noticeRoot)
         doLast {
             val source = File(artifact)
             check(source.isFile && source.length() == expectedSize) { "Invalid M160 artifact length" }
@@ -153,6 +160,18 @@ if (m160Aar != null) {
             }
             check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expectedSha) {
                 "M160 artifact digest mismatch"
+            }
+            ZipFile(source).use { zip ->
+                val entries = zip.entries().asSequence().filter { it.name == "META-INF/NOTICE" }.toList()
+                check(entries.size == 1 && entries.single().size == 202764L)
+                val notice = zip.getInputStream(entries.single()).use { it.readNBytes(202765) }
+                check(notice.size == 202764)
+                val noticeSha = MessageDigest.getInstance("SHA-256").digest(notice)
+                    .joinToString("") { "%02x".format(it.toInt() and 255) }
+                check(noticeSha == "5a1e540270fef7b87844cc78d198025f9943f1d46bb5f356cd79cf158a7c0ef1")
+                val target = File(noticeRoot, "kenato/licenses/m160/NOTICE.txt")
+                check(target.parentFile.isDirectory || target.parentFile.mkdirs())
+                target.writeBytes(notice)
             }
         }
     }

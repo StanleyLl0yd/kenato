@@ -28,12 +28,14 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * M160 foreground media driver. The caller must own the authenticated durable signaling
- * boundary and close this driver before quitting the owner looper. No network signaling
+ * boundary. Pass the same lock used by trust mutations and WSS callbacks; never wait
+ * for this looper while holding that lock. Close before quitting the looper. No network signaling
  * is sent here; callbacks deliver complete SDP to the owner's existing M3 staging path.
  */
 internal class M160VoiceMedia(
     context: Context,
     private val owner: Handler,
+    private val ownerLock: Any,
     private val authorized: (VoiceCallKey) -> Boolean,
     private val localDescription: (VoiceCallKey, VoiceSignalKind, ByteArray) -> Unit,
     private val mediaStatus: (VoiceCallKey, VoiceMediaStatus) -> Unit,
@@ -73,51 +75,53 @@ internal class M160VoiceMedia(
 
     private fun start(key: VoiceCallKey, offer: String?) {
         checkOwner()
-        check(!closed && active == null) { "Media owner unavailable or busy" }
-        checkAllowed(key)
-        val call = Call(key, offer == null)
-        active = call
-        perform(call) {
-            initialize(app)
-            val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-            val adm = JavaAudioDeviceModule.builder(app)
-                .setAudioAttributes(attributes)
-                .setEnableVolumeLogger(false)
-                .createAudioDeviceModule()
-            call.adm = adm
-            adm.setMicrophoneMute(true)
-            adm.setSpeakerMute(true)
-            val options = PeerConnectionFactory.Options().also { it.disableEncryption = false }
-            val factory = PeerConnectionFactory.builder().setOptions(options)
-                .setAudioDeviceModule(adm).createPeerConnectionFactory()
-            call.factory = factory
-            val config = PeerConnection.RTCConfiguration(emptyList()).apply {
-                sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-                bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
-                rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
-                continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
-                iceCandidatePoolSize = 0
+        synchronized(ownerLock) {
+            check(!closed && active == null) { "Media owner unavailable or busy" }
+            checkAllowed(key)
+            val call = Call(key, offer == null)
+            active = call
+            perform(call) {
+                initialize(app)
+                val attributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+                val adm = JavaAudioDeviceModule.builder(app)
+                    .setAudioAttributes(attributes)
+                    .setEnableVolumeLogger(false)
+                    .createAudioDeviceModule()
+                call.adm = adm
+                adm.setMicrophoneMute(true)
+                adm.setSpeakerMute(true)
+                val options = PeerConnectionFactory.Options().also { it.disableEncryption = false }
+                val factory = PeerConnectionFactory.builder().setOptions(options)
+                    .setAudioDeviceModule(adm).createPeerConnectionFactory()
+                call.factory = factory
+                val config = PeerConnection.RTCConfiguration(emptyList()).apply {
+                    sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+                    bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+                    rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+                    continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_ONCE
+                    iceCandidatePoolSize = 0
+                }
+                val pc = requireNotNull(factory.createPeerConnection(config, observer(call)))
+                call.pc = pc
+                pc.setAudioRecording(false)
+                pc.setAudioPlayout(false)
+                val source = factory.createAudioSource(MediaConstraints())
+                call.source = source
+                val track = factory.createAudioTrack("kenato-audio", source)
+                call.track = track
+                check(track.setEnabled(false))
+                val transceiver = requireNotNull(pc.addTransceiver(track,
+                    RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV)))
+                val opus = factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO)
+                    .codecs.filter { it.name.equals("opus", ignoreCase = true) }
+                check(opus.isNotEmpty() && transceiver.setCodecPreferences(opus).isSuccess)
+                check(owner.postAtTime(Runnable {
+                    perform(call) { if (!call.localPublished) fail(call) }
+                }, call, SystemClock.uptimeMillis() + 25_000L))
+                if (offer == null) createLocal(call) else setRemote(call, SessionDescription.Type.OFFER, offer)
             }
-            val pc = requireNotNull(factory.createPeerConnection(config, observer(call)))
-            call.pc = pc
-            pc.setAudioRecording(false)
-            pc.setAudioPlayout(false)
-            val source = factory.createAudioSource(MediaConstraints())
-            call.source = source
-            val track = factory.createAudioTrack("kenato-audio", source)
-            call.track = track
-            check(track.setEnabled(false))
-            val transceiver = requireNotNull(pc.addTransceiver(track,
-                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_RECV)))
-            val opus = factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO)
-                .codecs.filter { it.name.equals("opus", ignoreCase = true) }
-            check(opus.isNotEmpty() && transceiver.setCodecPreferences(opus).isSuccess)
-            check(owner.postAtTime(Runnable {
-                if (active === call && !call.localPublished) fail(call)
-            }, call, SystemClock.uptimeMillis() + 25_000L))
-            if (offer == null) createLocal(call) else setRemote(call, SessionDescription.Type.OFFER, offer)
         }
     }
 
@@ -259,7 +263,7 @@ internal class M160VoiceMedia(
         if (call.pending.incrementAndGet() > 64) {
             call.pending.decrementAndGet()
             if (call.overflow.compareAndSet(false, true)) {
-                owner.postAtTime(Runnable { if (active === call) fail(call) }, call, SystemClock.uptimeMillis())
+                owner.postAtTime(Runnable { perform(call) { fail(call) } }, call, SystemClock.uptimeMillis())
             }
             return
         }
@@ -273,14 +277,15 @@ internal class M160VoiceMedia(
         }
     }
 
-    private fun perform(call: Call, action: () -> Unit) {
-        if (active !== call) return
+    private fun perform(call: Call, action: () -> Unit) = synchronized(ownerLock) {
+        if (active !== call) return@synchronized
         try {
             checkAllowed(call.key)
             action()
         } catch (_: Exception) {
             fail(call)
         } catch (_: LinkageError) {
+            closed = true
             fail(call)
         }
     }
@@ -297,13 +302,19 @@ internal class M160VoiceMedia(
     private fun fail(call: Call) {
         if (active !== call) return
         release(call)
-        mediaStatus(call.key, VoiceMediaStatus.FAILED)
+        try {
+            mediaStatus(call.key, VoiceMediaStatus.FAILED)
+        } catch (_: Exception) {
+            closed = true
+        }
     }
 
     override fun stop(key: VoiceCallKey): Boolean {
         checkOwner()
-        val call = active?.takeIf { it.key == key } ?: return !closed
-        return release(call)
+        return synchronized(ownerLock) {
+            val call = active?.takeIf { it.key == key } ?: return@synchronized !closed
+            release(call)
+        }
     }
 
     private fun release(call: Call): Boolean {
@@ -338,8 +349,10 @@ internal class M160VoiceMedia(
 
     override fun close() {
         checkOwner()
-        active?.let(::release)
-        closed = true
+        synchronized(ownerLock) {
+            active?.let(::release)
+            closed = true
+        }
     }
 
     private companion object {
