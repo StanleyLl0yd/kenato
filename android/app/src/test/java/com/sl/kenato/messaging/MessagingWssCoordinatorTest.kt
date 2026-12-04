@@ -221,6 +221,48 @@ class MessagingWssCoordinatorTest {
     }
 
     @Test
+    fun liveVoiceAdmissionCrossingExpiryCannotEnqueueCiphertext() {
+        val fixture = Fixture()
+        val envelope = outboundEnvelope(1)
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            listOf(MessagingRecoveredSend(PEER.copyOf(), envelope.messageId.copyOf(),
+                MessagingWire.encodeEnvelope(envelope), requiresLiveVoiceAdmission = true)),
+            emptyList(),
+        )
+        fixture.recovery.expireAtOrAfter = 200L
+        fixture.recovery.afterExpiryCheck = {
+            if (fixture.recovery.expiryCheckTimes.size == 2) fixture.now = 200L
+        }
+
+        val socket = fixture.authenticate()
+
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(1, socket.sent.size)
+        assertEquals(listOf(100L, 100L, 200L), fixture.recovery.expiryCheckTimes)
+        assertTrue(fixture.recovery.plan.outboundSends.isEmpty())
+    }
+
+    @Test
+    fun liveVoiceAdmissionClockRollbackFailsClosedBeforeEnqueue() {
+        val fixture = Fixture()
+        val envelope = outboundEnvelope(1)
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            listOf(MessagingRecoveredSend(PEER.copyOf(), envelope.messageId.copyOf(),
+                MessagingWire.encodeEnvelope(envelope), requiresLiveVoiceAdmission = true)),
+            emptyList(),
+        )
+        fixture.recovery.afterExpiryCheck = {
+            if (fixture.recovery.expiryCheckTimes.size == 2) fixture.now = 99L
+        }
+
+        val socket = fixture.authenticate()
+
+        assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+        assertTrue(socket.cancelled)
+        assertEquals(1, socket.sent.size)
+    }
+
+    @Test
     fun regressedClockAfterRecoveryPreflightFailsClosedBeforeSend() {
         val fixture = Fixture()
         val envelope = outboundEnvelope(1)

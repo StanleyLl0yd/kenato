@@ -575,6 +575,21 @@ internal class MessagingWssCoordinator(
                     throw MessagingWssException("Expired M4/M5 send was not durably terminalized")
                 }
             }
+            if (recovered.requiresLiveVoiceAdmission) {
+                // Durable admission can itself cross the authenticated expiry.
+                val enqueueTime = nowEpochSeconds()
+                if (enqueueTime < dispatchTime) {
+                    throw MessagingWssException("M5 outbound clock regressed after live admission")
+                }
+                if (enqueueTime >= envelope.expiresAtEpochSeconds) {
+                    if (!recovery.expireOutboundIfDue(owner, recovered.peerIdentityId,
+                            recovered.messageId, enqueueTime)) {
+                        throw MessagingWssException("Expired M5 send was not durably terminalized")
+                    }
+                    activeStagedSends--
+                    return@forEach
+                }
+            }
             if (sentThisConnection.add(key)) {
                 if (!socket.sendBinary(encoded)) {
                     throw MessagingWssRetryException("Unable to enqueue M4 WebSocket frame")
