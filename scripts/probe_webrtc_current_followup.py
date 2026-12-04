@@ -151,7 +151,9 @@ def allowed_requests():
     return ({(rev, path) for scope in ("hunks", "sctp", "observer", "teardown")
              for _, before, after, path, labels in tasks(scope)
              for rev in (before, after, *(prior.CANDIDATES[x] for x in labels))}
-            | {(prior.CANDIDATES["M160"], path) for path in TEARDOWN_CONTEXT})
+            | {(prior.CANDIDATES["M160"], path) for path in TEARDOWN_CONTEXT}
+            | {(prior.CANDIDATES["M160"], path) for path in (
+                "p2p/client/basic_port_allocator.cc", "p2p/client/basic_port_allocator.h")})
 
 
 def bounded_get(url):

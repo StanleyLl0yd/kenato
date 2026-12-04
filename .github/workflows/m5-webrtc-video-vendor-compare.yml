@@ -13,6 +13,9 @@ on:
       - "scripts/audit_webrtc_aar.py"
       - "scripts/collect_webrtc_candidate_evidence.py"
       - "scripts/probe_webrtc_native_elf.py"
+      - "scripts/probe_webrtc_m160_static.py"
+      - "scripts/test_probe_webrtc_m160_static.py"
+      - "scripts/probe_webrtc_current_followup.py"
       - "scripts/probe_shiguredo_m157_d8.py"
       - "scripts/probe_shiguredo_m157.py"
   workflow_dispatch:
@@ -100,5 +103,33 @@ jobs:
         with:
           name: m5-webrtc-november-source-screen-json
           path: /tmp/kenato-webrtc-november-source.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+  m160-static-jni:
+    name: Verify exact M160 JNI and packed relative RTTI without Gradle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact research source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify supply chain and media boundary
+        run: |
+          python3 scripts/verify_ci_supply_chain.py
+          python3 scripts/verify_m5_media_boundary.py
+      - name: Offline packed relocation regressions
+        run: python3 scripts/test_probe_webrtc_m160_static.py
+      - name: Collect exact static JNI and allocator source evidence
+        run: python3 scripts/probe_webrtc_m160_static.py --output /tmp/kenato-m160-static.json
+      - name: Archive JSON only
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-m160-static-jni-json
+          path: /tmp/kenato-m160-static.json
           retention-days: 7
           if-no-files-found: ignore
