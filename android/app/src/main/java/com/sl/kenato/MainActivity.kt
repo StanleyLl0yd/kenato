@@ -1,5 +1,7 @@
 package com.sl.kenato
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,6 +45,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.sl.kenato.call.VoiceCapabilityQrPhotoKind
+import com.sl.kenato.call.VoiceCallEventKind
+import com.sl.kenato.call.VoiceCallPhase
 import com.sl.kenato.ui.theme.KenatoTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -523,7 +527,7 @@ private fun KenatoApp(
 
             // Voice-v2 approval is contact-specific, not part of first-run setup.
             if (state.selectedPeerIdentityId != null) {
-                AcceptanceSection(title = "Call approval for selected contact (calls not yet available)") {
+                AcceptanceSection(title = if (state.voiceCall == null) "Call approval for selected contact (calls not yet available)" else "Call approval for selected contact") {
                     Text(
                         "Approve calls only for the selected, independently verified pinned contact. " +
                             "QR/text records are not automatically transmitted and do not start a call.",
@@ -671,6 +675,10 @@ private fun KenatoApp(
 
             }
 
+            if (state.voiceCall != null) {
+                ForegroundVoiceControls(state, controller)
+            }
+
             if (selectedScreen == "Chats") {
                 val opened = openConversationPeer
                 if (opened != null && opened == state.selectedPeerIdentityId) {
@@ -789,4 +797,49 @@ private fun shareDiagnostics(context: Context, value: String) {
         putExtra(Intent.EXTRA_TEXT, value)
     }
     context.startActivity(Intent.createChooser(share, "Share Kenato diagnostics"))
+}
+
+@Composable
+private fun ForegroundVoiceControls(state: M45AcceptanceUiState, controller: M45AcceptanceController) {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val call = state.voiceCall ?: return
+    AcceptanceSection(title = "Voice call") {
+        Text("Direct private audio. Some networks cannot connect without a relay.",
+            style = MaterialTheme.typography.bodySmall)
+        if (state.voiceFailed) Text("Call failed or ended locally. Check connection and approval.",
+            color = MaterialTheme.colorScheme.error)
+        Text(when (call.phase) {
+            VoiceCallPhase.IDLE -> "Ready"
+            VoiceCallPhase.OUTGOING_RINGING -> "Calling"
+            VoiceCallPhase.INCOMING_RINGING -> "Incoming call"
+            VoiceCallPhase.CONNECTING -> "Connecting"
+            VoiceCallPhase.ACTIVE -> "Connected"
+        })
+        val key = call.active
+        if (key == null) {
+            val peer = state.selectedPeerIdentityId
+            Button(enabled = !state.busy && peer != null && state.voiceCapabilityConfirmed &&
+                state.messagingState == com.sl.kenato.messaging.MessagingWssState.AUTHENTICATED,
+                onClick = {
+                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    } else if (peer != null) controller.dialVoice(peer)
+                }) { Text("Call selected contact") }
+        } else {
+            SelectionContainer { Text(key.peerIdentityId, style = MaterialTheme.typography.bodySmall) }
+            if (call.phase == VoiceCallPhase.INCOMING_RINGING) {
+                Button(enabled = !state.busy, onClick = {
+                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    } else controller.actVoice(key, VoiceCallEventKind.LOCAL_ACCEPT)
+                }) { Text("Accept") }
+                TextButton(enabled = !state.busy,
+                    onClick = { controller.actVoice(key, VoiceCallEventKind.LOCAL_REJECT) }) { Text("Reject") }
+            } else {
+                Button(enabled = !state.busy,
+                    onClick = { controller.actVoice(key, VoiceCallEventKind.LOCAL_HANGUP) }) { Text("End call") }
+            }
+        }
+    }
 }

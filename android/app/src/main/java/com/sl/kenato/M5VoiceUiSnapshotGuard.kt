@@ -107,6 +107,8 @@ internal object M5VoiceUiSnapshotGuard {
             voiceUiEpoch = current.voiceUiEpoch,
             voiceChallengeQr = incoming.voiceChallengeQr.takeIf { mayExpose },
             voiceProofQr = incoming.voiceProofQr.takeIf { mayExpose },
+            voiceCall = incoming.voiceCall.takeIf { foreground },
+            voiceFailed = foreground && incoming.voiceFailed,
         )
     }
 }

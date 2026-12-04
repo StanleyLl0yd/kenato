@@ -14,6 +14,9 @@ import com.sl.kenato.identity.LocalIdentityRepository
 import com.sl.kenato.messaging.MessagingConversationDirection
 import com.sl.kenato.messaging.MessagingConversationDeliveryState
 import com.sl.kenato.messaging.MessagingWssState
+import com.sl.kenato.call.VoiceCallEventKind
+import com.sl.kenato.call.VoiceCallKey
+import com.sl.kenato.call.VoiceCallSnapshot
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.Executors
@@ -46,6 +49,8 @@ internal data class M45AcceptanceUiState(
     val voiceChallengeQr: String? = null,
     val voiceProofQr: String? = null,
     val voiceCapabilityConfirmed: Boolean = false,
+    val voiceCall: VoiceCallSnapshot? = null,
+    val voiceFailed: Boolean = false,
     /** Volatile UI generation forces pasted QR text to be cleared after background. */
     val voiceUiEpoch: Long = 0L,
     /** In-memory reset fence for stale asynchronous voice QR image imports. */
@@ -80,7 +85,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val silentRefreshInFlight = AtomicBoolean(false)
 
-    private var foreground = false
+    @Volatile private var foreground = false
     private var runtime: M45AcceptanceRuntime? = null
     private var runtimeOrigin: String? = null
     // Main-thread ownership of explicit UI operations. Epoch and ticket are
@@ -145,6 +150,8 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         state = state.copy(
             voiceChallengeQr = null,
             voiceProofQr = null,
+            voiceCall = null,
+            voiceFailed = false,
             voiceUiEpoch = state.voiceUiEpoch + 1,
         )
         worker.execute {
@@ -236,6 +243,17 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
      * These three explicit local UI gestures form an offline challenge / signature /
      * proof flow. None of them starts a call or probes an M4 text-only client.
      */
+    fun dialVoice(expectedPeer: String) = launchOperation("Voice call requested") {
+        check(foreground && encodePeerId(selectedPeerBytes()) == expectedPeer)
+        requireRuntime().dialVoice(decodeM45IdentityId(expectedPeer))
+    }
+
+    fun actVoice(key: VoiceCallKey, kind: VoiceCallEventKind) =
+        launchOperation("Voice action requested") {
+            if (kind == VoiceCallEventKind.LOCAL_ACCEPT) check(foreground)
+            requireRuntime().actVoice(key, kind)
+        }
+
     fun issueVoiceCapabilityChallenge() = launchOperation("Voice capability challenge ready to share") {
         localTrustMutation {
             val peer = selectedPeerBytes()
@@ -417,7 +435,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         val normalized = origin.toString()
         if (runtime == null || runtimeOrigin != normalized) {
             runtime?.close()
-            runtime = M45AcceptanceRuntime.create(appContext, origin)
+            runtime = M45AcceptanceRuntime.create(appContext, origin) { foreground }
             runtimeOrigin = normalized
         }
         return checkNotNull(runtime)
@@ -539,6 +557,8 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             voiceChallengeQr = ephemeralVoiceChallenge.takeIf { showVoiceQr },
             voiceProofQr = ephemeralVoiceProof.takeIf { showVoiceQr },
             voiceCapabilityConfirmed = confirmedVoice,
+            voiceCall = runtime?.voiceSnapshot().takeIf { foreground },
+            voiceFailed = foreground && runtime?.voiceFailed() == true,
             voiceUiEpoch = state.voiceUiEpoch,
             voiceConsentResetEpoch = voiceConsentResetEpoch,
         )
