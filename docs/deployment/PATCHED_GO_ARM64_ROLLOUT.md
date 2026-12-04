@@ -38,16 +38,17 @@ secrets, raw requests, user identities or databases.
 ## Independently verified Go 1.27.4 artifact and operator helper
 
 The independently verified Go 1.27.4 artifact was built in GitHub Actions
-[run #45575045413](https://github.com/StanleyLl0yd/kenato/actions/runs/45575045413)
-from exact main source `7b08a860e2cdf8b4369fc8206bcb96dd1aa82eeb`. Artifact ID: `15003931153`.
-The independently recomputed ZIP SHA-256 is `e867874d61ffcd5c8a03b32cd5218259211b6f7a230c27b7de914590c64c082c`, and its
-AArch64 ELF SHA-256 is `a50e1eb8456c29a582d440698079cc44f4f16ffb5fe824be7ece598e198a48fb`.
-The downloaded 9,305,968-byte ZIP matches the authenticated artifact digest;
-its 16,352,243-byte ELF matches the independently reported Actions log digest.
+[run #47336262866](https://github.com/StanleyLl0yd/kenato/actions/runs/47336262866)
+from exact main source `e47c4b14ed9a930bf523cd12056df72d1ebbd63d`. Artifact ID: `15841313732`.
+The independently recomputed ZIP SHA-256 is `f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b`, and its
+AArch64 ELF SHA-256 is `445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8`.
+The downloaded 9,506,953-byte ZIP matches the authenticated artifact digest;
+its 16,659,140-byte ELF matches the independently reported Actions log digest.
 The archive has exactly four expected files. The actual ELF was inspected
 with `readelf -h` and `go version -m`: ELF64 AArch64, Go 1.27.4,
 `GOOS=linux`, `GOARCH=arm64`, `CGO_ENABLED=0`, exact clean VCS revision.
 The manifest, ZIP member CRCs and source provenance were also checked.
+The artifact includes modernc.org/sqlite 1.63.0, modernc.org/libc 1.80.1 and golang.org/x/sys 0.49.0. It supersedes the earlier Go 1.27.4 artifact from 7b08a860; do not deploy the superseded binary. Before rollout, preserve a consistent private SQLite backup (including WAL state as applicable) and verify backward compatibility of the database with the retained binary; executable rollback alone is not database rollback.
 This is **artifact acceptance**, not OCI host acceptance or deployment.
 
 **Do not use the retired Go 1.27.3 ZIP or any unreviewed replacement. The commands below are for the verified Go 1.27.4 artifact only, after separate operator authorization.**
@@ -66,8 +67,8 @@ executable rollback and a health recheck. No SSH, firewall, Nginx, TLS, SQLite,
 secrets, server feature, additional host or TURN changes are attempted.
 
 The helper is hard-pinned to the original reviewed
-`source_sha=7b08a860e2cdf8b4369fc8206bcb96dd1aa82eeb` and actual ELF
-SHA-256 `a50e1eb8456c29a582d440698079cc44f4f16ffb5fe824be7ece598e198a48fb`.
+`source_sha=e47c4b14ed9a930bf523cd12056df72d1ebbd63d` and actual ELF
+SHA-256 `445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8`.
 A different source or executable cannot be supplied just by changing an
 untrusted archive's own `SHA256SUMS`. New builds require a separately
 reviewed change to these pins.
@@ -79,7 +80,7 @@ review the script and copy the extracted files to an operator-controlled
 directory on the real host. Then on the host:
 
 ```sh
-sudo bash scripts/rollout_existing_oci_arm64.sh --apply /path/to/extracted-artifact 7b08a860e2cdf8b4369fc8206bcb96dd1aa82eeb
+sudo bash scripts/rollout_existing_oci_arm64.sh --apply /path/to/extracted-artifact e47c4b14ed9a930bf523cd12056df72d1ebbd63d
 ```
 
 For a Windows operator using PowerShell 7 and an existing SSH config alias
@@ -95,7 +96,7 @@ pwsh -File scripts/Deploy-KenatoGoArm64.ps1 -ArtifactZip C:\\path\\to\\kenato-se
 ```
 
 The PowerShell wrapper independently pins the **reviewed LF-normalized
-root-executed Bash helper** to SHA-256 `cf08ed6ea890d01fabf0664935226d6982ac10a71253c4766577f98314a290ba`
+root-executed Bash helper** to SHA-256 `7a462991aca36b983cd4c21400de43dd444e594272b0819e99144557a8d6e1ac`
 and checks that digest before opening an SSH connection or changing the host.
 A locally modified or substituted helper is rejected, even if the verified
 server executable ZIP is unchanged. Windows CRLF is normalized to LF before
@@ -114,8 +115,7 @@ A successful return still requires independent public HTTPS, authenticated
 WSS and rollback-readiness checks. No deployment has been performed by
 adding this helper.
 
-The source SHA is the **original verified backend artifact's** source, not
-the latest Android-only `main` SHA. The script deliberately refuses to
+The source SHA is the exact verified backend artifact's source; later changes to server dependencies require a fresh artifact and reviewed pins. The script deliberately refuses to
 create an absent service or install onto an unhealthy host. A successful
 local result is not enough: independently test public HTTPS and authenticated
 WSS, document the backup and rollback readiness, and only then close #91.
