@@ -61,6 +61,8 @@ internal class ContactLocalState(
     private val store: ContactStateStore,
     private val random: SecureRandom = SecureRandom(),
 ) {
+    private var commitUncertain = false
+
     @Synchronized
     fun reservePublication(ownerIdentityId: ByteArray, materialHash: ByteArray): PublicationReservation {
         requireOwner(ownerIdentityId)
@@ -223,15 +225,31 @@ internal class ContactLocalState(
     fun contacts(ownerIdentityId: ByteArray): List<PinnedContact> =
         load(ownerIdentityId).contacts.map(PinnedContact::copyDeep)
 
-    /** Must be called only as part of an explicit destructive local-identity recovery flow. */
+    /** Borrow the committed M2 bytes under the authoritative owner monitor for M3 migration. */
     @Synchronized
-    fun clearForIdentityRecovery() {
-        if (!store.clear()) {
-            throw ContactStateException("Unable to clear persisted contact state")
+    fun <T> withCommittedSnapshot(action: (ByteArray?) -> T): T {
+        requireCertainCommit()
+        val snapshot = store.read()
+        return try {
+            action(snapshot)
+        } finally {
+            snapshot?.fill(0)
         }
     }
 
+    /** Must be called only as part of an explicit destructive local-identity recovery flow. */
+    @Synchronized
+    fun clearForIdentityRecovery() {
+        requireCertainCommit()
+        commitUncertain = true
+        if (!store.clear()) {
+            throw ContactStateException("Unable to clear persisted contact state")
+        }
+        commitUncertain = false
+    }
+
     private fun load(ownerIdentityId: ByteArray): ContactState {
+        requireCertainCommit()
         requireOwner(ownerIdentityId)
         val encoded = store.read() ?: return ContactState(
             ownerIdentityId = ownerIdentityId.copyOf(),
@@ -249,8 +267,18 @@ internal class ContactLocalState(
     }
 
     private fun persist(state: ContactState) {
-        if (!store.write(ContactStateCodec.encode(state))) {
+        val encoded = ContactStateCodec.encode(state)
+        // A failed synchronous write may still change the process-local store view.
+        commitUncertain = true
+        if (!store.write(encoded)) {
             throw ContactStateException("Unable to commit local contact state")
+        }
+        commitUncertain = false
+    }
+
+    private fun requireCertainCommit() {
+        if (commitUncertain) {
+            throw ContactStateException("Local contact persistence is uncertain; restart required")
         }
     }
 

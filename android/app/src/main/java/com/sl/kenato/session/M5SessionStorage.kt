@@ -2,7 +2,7 @@ package com.sl.kenato.session
 
 import android.content.Context
 import com.sl.kenato.contact.ContactStateCodec
-import com.sl.kenato.contact.SharedPreferencesContactStateStore
+import com.sl.kenato.contact.ContactLocalState
 import com.sl.kenato.decodeM45IdentityId
 import com.sl.kenato.identity.LocalIdentityRepository
 import com.sl.kenato.messaging.AtomicFileConversationHistoryStore
@@ -31,7 +31,7 @@ internal class M5SessionStorage private constructor(private val context: Context
         ),
         AndroidKeystoreSessionEpochKeyBackend(),
     )
-    private val contacts = SharedPreferencesContactStateStore(context)
+    private val contacts = ContactLocalState.create(context)
     private val history = AtomicFileConversationHistoryStore(context)
     private val activation = LegacySessionActivation(
         legacy, target, oldKeys, newKeys,
@@ -93,16 +93,17 @@ internal class M5SessionStorage private constructor(private val context: Context
         val identity = LocalIdentityRepository.create(context).current()
             ?: throw SessionStateException("Legacy M3 identity is unavailable")
         val owner = decodeM45IdentityId(identity.identityId)
-        val contactBytes = contacts.read()
         try {
-            val historyBytes = history.read()
-            try {
-                validateRetainedHistory(owner, contactBytes, historyBytes)
-                if (finishRetirement) activation.finishRetirement(owner, contactBytes)
-                else activation.activate(owner, contactBytes)
-                setup = M5SessionSetupStatus.READY
-            } finally {
-                historyBytes?.fill(0)
+            contacts.withCommittedSnapshot { contactBytes ->
+                val historyBytes = history.read()
+                try {
+                    validateRetainedHistory(owner, contactBytes, historyBytes)
+                    if (finishRetirement) activation.finishRetirement(owner, contactBytes)
+                    else activation.activate(owner, contactBytes)
+                    setup = M5SessionSetupStatus.READY
+                } finally {
+                    historyBytes?.fill(0)
+                }
             }
         } catch (error: Exception) {
             setup = try {
@@ -115,28 +116,23 @@ internal class M5SessionStorage private constructor(private val context: Context
                 M5SessionSetupStatus.RECOVERY_REQUIRED
             }
             throw error
-        } finally {
-            contactBytes?.fill(0)
         }
     }
 
     private fun requireNoRetainedContactsOrHistory() {
-        val contactBytes = contacts.read()
-        try {
+        contacts.withCommittedSnapshot { contactBytes ->
             val state = contactBytes?.let(ContactStateCodec::decode)
             if (state != null && (state.contacts.isNotEmpty() || state.pendingInvites.isNotEmpty())) {
                 throw SessionStateException("Retained contacts without M3 state; explicit recovery required")
             }
-        } finally {
-            contactBytes?.fill(0)
-        }
-        val historyBytes = history.read()
-        try {
-            if (historyBytes != null) {
-                throw SessionStateException("Retained history without M3 state; explicit recovery required")
+            val historyBytes = history.read()
+            try {
+                if (historyBytes != null) {
+                    throw SessionStateException("Retained history without M3 state; explicit recovery required")
+                }
+            } finally {
+                historyBytes?.fill(0)
             }
-        } finally {
-            historyBytes?.fill(0)
         }
     }
 

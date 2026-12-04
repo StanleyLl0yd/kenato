@@ -172,8 +172,65 @@ class ContactStateTest {
 
         assertArrayEquals(durableBefore, requireNotNull(store.value))
         store.failWrites = false
-        assertEquals(1, local.pendingInvites(owner, 1_100).size)
-        assertTrue(local.contacts(owner).isEmpty())
+        assertThrows(ContactStateException::class.java) { local.pendingInvites(owner, 1_100) }
+        assertThrows(ContactStateException::class.java) { local.contacts(owner) }
+        val restarted = ContactLocalState(store, deterministicRandom())
+        assertEquals(1, restarted.pendingInvites(owner, 1_100).size)
+        assertTrue(restarted.contacts(owner).isEmpty())
+    }
+
+    @Test
+    fun uncertainPublicationAndPinWritesCannotBeReusedByCurrentOwner() {
+        val owner = ByteArray(CONTACT_ID_BYTES) { 1 }
+        val store = MemoryContactStateStore()
+        val local = ContactLocalState(store, deterministicRandom())
+        val hash = ByteArray(32) { 2 }
+        store.failWrites = true
+        store.mutateBeforeFailedWrite = true
+
+        assertThrows(ContactStateException::class.java) { local.reservePublication(owner, hash) }
+        assertTrue(store.value != null)
+        store.failWrites = false
+        assertThrows(ContactStateException::class.java) { local.reservePublication(owner, hash) }
+        assertThrows(ContactStateException::class.java) { local.clearForIdentityRecovery() }
+
+        store.value = null
+        val restarted = ContactLocalState(store, deterministicRandom())
+        val peer = publicKey()
+        val peerId = ContactCrypto.identityId(peer)
+        store.failWrites = true
+        assertThrows(ContactStateException::class.java) {
+            restarted.pinVerifiedIdentity(owner, peerId, peer, 1_000)
+        }
+        val uncommitted = ContactStateCodec.decode(requireNotNull(store.value)).contacts.single()
+        store.failWrites = false
+        assertThrows(ContactStateException::class.java) {
+            restarted.requireMatchingPin(owner, uncommitted.localId, peerId, peer)
+        }
+        assertThrows(ContactStateException::class.java) { restarted.contacts(owner) }
+        assertThrows(ContactStateException::class.java) {
+            restarted.withCommittedSnapshot { throw AssertionError("Uncertain snapshot was exposed") }
+        }
+    }
+
+    @Test
+    fun committedSnapshotIsBorrowedAndClearedOnCallbackFailure() {
+        val owner = ByteArray(CONTACT_ID_BYTES) { 1 }
+        val store = MemoryContactStateStore()
+        val local = ContactLocalState(store, deterministicRandom())
+        local.reservePublication(owner, ByteArray(32) { 2 })
+        val durable = requireNotNull(store.value).copyOf()
+        var borrowed: ByteArray? = null
+        assertThrows(IllegalStateException::class.java) {
+            local.withCommittedSnapshot { snapshot ->
+                borrowed = requireNotNull(snapshot)
+                assertArrayEquals(durable, borrowed)
+                throw IllegalStateException("Synthetic migration failure")
+            }
+        }
+        assertTrue(requireNotNull(borrowed).all { it == 0.toByte() })
+        assertArrayEquals(durable, store.value)
+        local.withCommittedSnapshot { assertArrayEquals(durable, it) }
     }
 
     @Test
@@ -217,11 +274,15 @@ private class MemoryContactStateStore : ContactStateStore {
     var value: ByteArray? = null
     var failClear = false
     var failWrites = false
+    var mutateBeforeFailedWrite = false
 
     override fun read(): ByteArray? = value?.copyOf()
 
     override fun write(value: ByteArray): Boolean {
-        if (failWrites) return false
+        if (failWrites) {
+            if (mutateBeforeFailedWrite) this.value = value.copyOf()
+            return false
+        }
         this.value = value.copyOf()
         return true
     }

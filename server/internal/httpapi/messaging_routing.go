@@ -259,13 +259,19 @@ func (s *MessagingWebSocketServer) drainMailboxOnce(peer *messagingPeer) error {
 	if err != nil {
 		return err
 	}
+	now := s.clock().UTC().Unix()
+	if now < 0 {
+		return messaging.ErrMailboxRejected
+	}
+	peer.pruneMailboxInflight(now)
 	for _, delivery := range deliveries {
 		select {
 		case <-peer.done:
 			return nil
 		default:
 		}
-		if !peer.markMailboxInflight(delivery.SenderIdentityID, delivery.MessageID) {
+		if delivery.ExpiresAtUnixSeconds <= now ||
+			!peer.markMailboxInflight(delivery.SenderIdentityID, delivery.MessageID, delivery.ExpiresAtUnixSeconds) {
 			continue
 		}
 		envelope, err := messaging.DecodeEnvelope(delivery.EncodedEnvelope)

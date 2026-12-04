@@ -25,21 +25,18 @@ const (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	logger := log.New(os.Stdout, "", log.LstdFlags|log.LUTC)
 
 	startupCtx, startupCancel := context.WithTimeout(context.Background(), maintenanceTimeout)
 	store, err := contact.OpenSQLiteStore(startupCtx, databasePath())
 	startupCancel()
 	if err != nil {
-		logger.Fatalf("contact store initialization failed")
-	}
-
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), maintenanceTimeout)
-	_, err = store.PruneExpiredInvites(cleanupCtx, time.Now().UTC())
-	cleanupCancel()
-	if err != nil {
-		_ = store.Close()
-		logger.Fatalf("contact store initialization failed")
+		logger.Printf("contact store initialization failed")
+		return 1
 	}
 	defer func() {
 		if err := store.Close(); err != nil {
@@ -47,11 +44,20 @@ func main() {
 		}
 	}()
 
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), maintenanceTimeout)
+	_, err = store.PruneExpiredInvites(cleanupCtx, time.Now().UTC())
+	cleanupCancel()
+	if err != nil {
+		logger.Printf("contact store initialization failed")
+		return 1
+	}
+
 	mailboxCtx, mailboxCancel := context.WithTimeout(context.Background(), maintenanceTimeout)
 	mailboxStore, err := messaging.OpenSQLiteMailboxStore(mailboxCtx, mailboxDatabasePath())
 	mailboxCancel()
 	if err != nil {
-		logger.Fatalf("mailbox store initialization failed")
+		logger.Printf("mailbox store initialization failed")
+		return 1
 	}
 	defer func() {
 		if err := mailboxStore.Close(); err != nil {
@@ -86,6 +92,7 @@ func main() {
 	cleanupTicker := time.NewTicker(retentionCleanupInterval)
 	defer cleanupTicker.Stop()
 
+	exitCode := 0
 running:
 	for {
 		select {
@@ -110,6 +117,7 @@ running:
 		case err := <-errCh:
 			if !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("server failed")
+				exitCode = 1
 			}
 			// Use the same ordered shutdown path as signal handling. Upgraded
 			// WebSocket connections are not owned by net/http after hijack, so
@@ -125,17 +133,20 @@ running:
 	messagingShutdownCtx, messagingShutdownCancel := context.WithTimeout(context.Background(), maintenanceTimeout)
 	if err := messagingWS.Shutdown(messagingShutdownCtx); err != nil {
 		logger.Printf("messaging shutdown failed")
+		exitCode = 1
 	}
 	messagingShutdownCancel()
 
 	httpShutdownCtx, httpShutdownCancel := context.WithTimeout(context.Background(), maintenanceTimeout)
 	if err := server.Shutdown(httpShutdownCtx); err != nil {
 		logger.Printf("graceful shutdown failed")
+		exitCode = 1
 		if closeErr := server.Close(); closeErr != nil {
 			logger.Printf("forced shutdown failed")
 		}
 	}
 	httpShutdownCancel()
+	return exitCode
 }
 
 func listenAddress() string {
