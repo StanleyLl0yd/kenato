@@ -88,3 +88,19 @@ Review map/archive/member selection and LTO/GC behavior against source and actua
 Six offline unit tests and Python compilation PASS. A real synthetic AArch64 ET_DYN fixture built using local Ninja/Clang/LLD (no WebRTC code) verified exact 2192-byte ELF/AAR-member identity, one hashed object and an 1873-byte map digest; published hashes correctly did not match; all provenance/VEX/vendor flags false. This checks only the collector interface. Full WebRTC build NOT RUN: current local container cannot resolve github.com, has approximately 30 GiB free disk and 5.8 GiB RAM. No production or research vendor binaries have been executed.
 
 Next: obtain original producer link evidence or execute the above baseline in a separately authorized isolated VM; preserve actual response/map provenance and independent review. No automatic CI full native-build job is added.
+
+## Optional factory-only G722 experiment — not removal proof
+
+The exact research proposal is [m160-g722-factory-only.patch](research/m160-g722-factory-only.patch), 2706 bytes, Git blob 0de45aefa425c5492d9503baccdd74a3138e4f24, SHA256 6629b6ba9dbc200fb5f6e81e38d931d106d630402226a4e696b806f11e925110. It is not applied by any workflow. Keep the unmodified baseline and evidence intact; use a separate disposable source/build tree and do not install or distribute the result.
+
+Before applying, confirm exact upstream revision and the producer patch set, and verify these full SHA256 preimages and expected postimages:
+
+| Source path | Preimage | Postimage |
+|---|---|---|
+| api/audio_codecs/BUILD.gn | b881e4d570c9232edf1d9df4c4b5472ba227f731a3078cb30b4eef899a0681a3 | 32db979c352ca136afe9e6711959c3a64626aea18edfd848101efaa7db5f7f7e |
+| api/audio_codecs/builtin_audio_decoder_factory.cc | c2e7e76ed6ec9274d5641a460c7953be91492436c311911043d732c1e9c598ce | 4d24cd0ad9fcb85ae3381aa4ef649c5e21c23cfcc27ed4425f6aa8ad1c26fc9f |
+| api/audio_codecs/builtin_audio_encoder_factory.cc | df87c93868441058e701c5862ab41868dee5289897023e85e21ff7fe2505a109 | 1b5330e07141a60ca7d0400b47e760825c022ceed61b0fcc94b803f80eff0066 |
+
+Run git apply --check against the reviewed experiment checkout before applying the exact patch; stop on mismatch, do not use three-way/fuzzy recovery. Record the diff and verify postimage hashes. Exact source-only forward/reverse replay passed on independently recovered snapshots, not a producer-patched checkout.
+
+Use the same pinned GN/toolchain inputs as the baseline, inspect all actual reverse dependencies and generated JNI references, then record evaluated GN graph and actual link response/map, archive/member selection and final ELF. G722 may remain via other paths; symbol absence or negotiation changes are insufficient. Compare remaining codec functionality and regenerated NOTICE; do not remove notices solely because factory entries are gone. Legal clearance of the distributed artifact, both final binary VEX decisions and the independent review remain required. No claim that this patch compiles, excludes all G722 code, fixes proxy lifetime, or clears M160.
