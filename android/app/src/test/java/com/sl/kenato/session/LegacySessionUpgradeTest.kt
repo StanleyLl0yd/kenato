@@ -104,6 +104,113 @@ class LegacySessionUpgradeTest {
         assertTrue(f.inspected.isEmpty())
     }
 
+    @Test
+    fun explicitActivationRetiresLegacyOnlyAfterProtectedCommit() {
+        val f = ActivationFixture()
+        assertEquals(SessionActivationState.LEGACY, f.activation().state())
+        f.activation().activate(f.fixture.owner, f.fixture.contacts)
+        assertFalse(f.fixture.oldKeys.hasWrappingKey())
+        assertTrue(f.fixture.newKeys.hasWrappingKey())
+        assertEquals(null, f.source.bytes)
+        assertEquals(SessionActivationState.ACTIVE, f.activation().state())
+        val result = SessionStateCodec.decode(requireNotNull(f.target().read()))
+        assertArrayEquals(f.fixture.state.account.snapshot.ciphertext, result.account.snapshot.ciphertext)
+        assertArrayEquals(f.fixture.state.messageHandoffs.single().encodedEnvelope, result.messageHandoffs.single().encodedEnvelope)
+        assertThrows(SessionStateException::class.java) {
+            f.activation().activate(f.fixture.owner, f.fixture.contacts)
+        }
+        f.source.bytes = SessionStateCodec.encode(f.fixture.state)
+        assertThrows(SessionStateException::class.java) { f.activation().state() }
+    }
+
+    @Test
+    fun failedProtectedCommitDoesNotRetireLegacyOrPermitAutomaticRetry() {
+        val f = ActivationFixture()
+        val original = f.source.bytes!!.copyOf()
+        f.destination.failWrite = true
+        val owner = f.activation()
+        assertThrows(SessionStateException::class.java) {
+            owner.activate(f.fixture.owner, f.fixture.contacts)
+        }
+        assertTrue(f.fixture.oldKeys.hasWrappingKey())
+        assertArrayEquals(original, f.source.bytes)
+        assertThrows(SessionStateException::class.java) { owner.state() }
+        assertThrows(SessionStateException::class.java) { f.activation().state() }
+    }
+
+    @Test
+    fun failedLegacyRetirementBlocksRestartEvenWithCommittedTarget() {
+        val f = ActivationFixture()
+        f.source.failClear = true
+        assertThrows(SessionStateException::class.java) {
+            f.activation().activate(f.fixture.owner, f.fixture.contacts)
+        }
+        assertFalse(f.fixture.oldKeys.hasWrappingKey())
+        assertTrue(f.fixture.newKeys.hasWrappingKey())
+        assertTrue(f.source.bytes != null)
+        assertTrue(f.target().read() != null)
+        assertThrows(SessionStateException::class.java) { f.activation().state() }
+    }
+
+    @Test
+    fun wrongOwnerDoesNotProvisionNewAlias() {
+        val f = ActivationFixture()
+        assertThrows(SessionStateException::class.java) {
+            f.activation().activate(ByteArray(32) { 0x7f }, f.fixture.contacts)
+        }
+        assertFalse(f.fixture.newKeys.hasWrappingKey())
+        assertEquals(SessionActivationState.LEGACY, f.activation().state())
+    }
+
+    private class ActivationFixture {
+        val fixture = Fixture()
+        val source = Disk(SessionStateCodec.encode(fixture.state))
+        val destination = Disk(null)
+        private val epochs = TestEpochKeys()
+        init {
+            fixture.newKeys.deleteWrappingKey()
+            fixture.newKeys.allowProvision = true
+        }
+        fun target() = EpochBoundSessionStateStore(destination, epochs)
+        fun activation() = LegacySessionActivation(
+            source, target(), fixture.oldKeys, fixture.newKeys, fixture.upgrade,
+        )
+    }
+
+    private class Disk(var bytes: ByteArray?) : SessionStateStore {
+        var failWrite = false
+        var failClear = false
+        override fun read(): ByteArray? = bytes?.copyOf()
+        override fun write(value: ByteArray): Boolean {
+            if (failWrite) return false
+            bytes = value.copyOf()
+            return true
+        }
+        override fun clear(): Boolean {
+            if (failClear) return false
+            bytes = null
+            return true
+        }
+    }
+
+    private class TestEpochKeys : SessionEpochKeyBackend {
+        private val keys = mutableMapOf<String, TestKeys>()
+        private var next = 0
+        override fun epochIds() = keys.keys.toSet()
+        override fun createEpoch(): String {
+            val id = (++next).toString(16).padStart(32, '0')
+            keys[id] = TestKeys(next.toByte())
+            return id
+        }
+        override fun encrypt(epochId: String, plaintext: ByteArray, aad: ByteArray) =
+            requireNotNull(keys[epochId]).wrap(plaintext, aad)
+        override fun decrypt(epochId: String, envelope: ByteArray, aad: ByteArray) =
+            requireNotNull(keys[epochId]).unwrap(envelope, aad)
+        override fun retireEpoch(epochId: String) {
+            check(keys.remove(epochId) != null)
+        }
+    }
+
     private class Fixture {
         val owner = ByteArray(32) { 0x11 }
         private val publicKey = KeyPairGenerator.getInstance("EC").apply {
@@ -173,7 +280,11 @@ class LegacySessionUpgradeTest {
         var wraps = 0
             private set
         override fun hasWrappingKey() = available
-        override fun ensureWrappingKey() = error("Upgrade must not create keys")
+        var allowProvision = false
+        override fun ensureWrappingKey() {
+            check(allowProvision) { "Upgrade must not create keys" }
+            available = true
+        }
         override fun deleteWrappingKey() { available = false }
         override fun wrap(pickleKey: ByteArray, aad: ByteArray): ByteArray {
             check(available)

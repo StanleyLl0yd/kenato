@@ -14,14 +14,20 @@ internal interface SessionStateStore {
     fun clear(): Boolean
 }
 
+internal enum class SessionFileSlot(val fileName: String) {
+    LEGACY("kenato_session_v1.state"),
+    EPOCH_BOUND("kenato_session_epoch_v1.state"),
+}
+
 internal class AtomicFileSessionStateStore(
     context: Context,
     private val maximumBytes: Int = SessionStateCodec.MAX_STATE_BYTES,
+    slot: SessionFileSlot = SessionFileSlot.LEGACY,
 ) : SessionStateStore {
     init {
         require(maximumBytes in SessionStateCodec.MAX_STATE_BYTES..EpochBoundSessionStateStore.MAX_PERSISTED_BYTES)
     }
-    private val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, STATE_FILE_NAME))
+    private val file = AtomicFile(File(context.applicationContext.noBackupFilesDir, slot.fileName))
 
     override fun read(): ByteArray? {
         val input = try {
@@ -97,7 +103,6 @@ internal class AtomicFileSessionStateStore(
     }
 
     private companion object {
-        const val STATE_FILE_NAME = "kenato_session_v1.state"
         const val READ_BUFFER_BYTES = 8 * 1024
     }
 }
