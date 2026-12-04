@@ -24,10 +24,10 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Verify only the reviewed replacement artifact before permitting any SSH.
-$sourceSha = '7b08a860e2cdf8b4369fc8206bcb96dd1aa82eeb'
-$expectedZipSha = 'e867874d61ffcd5c8a03b32cd5218259211b6f7a230c27b7de914590c64c082c'
-$expectedElfSha = 'a50e1eb8456c29a582d440698079cc44f4f16ffb5fe824be7ece598e198a48fb'
-$expectedRootHelperSha = 'cf08ed6ea890d01fabf0664935226d6982ac10a71253c4766577f98314a290ba'
+$sourceSha = 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d'
+$expectedZipSha = 'f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b'
+$expectedElfSha = '445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8'
+$expectedRootHelperSha = '7a462991aca36b983cd4c21400de43dd444e594272b0819e99144557a8d6e1ac'
 $zipSha = (Get-FileHash -LiteralPath $ArtifactZip -Algorithm SHA256).Hash.ToLowerInvariant()
 
 if ($zipSha -cne $expectedZipSha) {
