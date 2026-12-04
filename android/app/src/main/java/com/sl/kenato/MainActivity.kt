@@ -709,6 +709,9 @@ private fun KenatoApp(
             }
 
             if (selectedScreen == "Setup") {
+            if (context.applicationContext is com.sl.kenato.call.ForegroundVoiceMediaProvider) {
+                M160LegalNotices()
+            }
             AcceptanceSection(title = "Diagnostics") {
                 Text(
                     text = "Stored only on this device: timestamps and predefined connection/error codes. " +
