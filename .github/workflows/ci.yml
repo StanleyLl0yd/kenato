@@ -152,6 +152,26 @@ jobs:
             exit 1
           fi
 
+      - name: Compile Kenato foreground M160 voice integration
+        run: |
+          aar="$RUNNER_TEMP/kenato-m160.aar"
+          curl --fail --show-error --silent --location --retry 2 --max-time 180 \
+            https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m160.8195.0.0/libwebrtc.aar \
+            --output "$aar"
+          test "$(wc -c < "$aar")" -eq 14972622
+          echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
+          ./gradlew --no-daemon --stacktrace "-PkenatoM160Aar=$aar" \
+            :android:app:assembleM160Voice :android:app:testM160VoiceUnitTest :android:app:lintM160Voice
+          apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          test -f "$apk"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.sl.kenato.m160voice'"
+          "$aapt" dump permissions "$apk" > "$RUNNER_TEMP/m160-permissions.txt"
+          grep -F android.permission.RECORD_AUDIO "$RUNNER_TEMP/m160-permissions.txt"
+          if grep -F android.permission.FOREGROUND_SERVICE_MICROPHONE "$RUNNER_TEMP/m160-permissions.txt"; then exit 1; fi
+          python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); libs={n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")}; assert libs == {"lib/arm64-v8a/libkenato_session_jni.so","lib/arm64-v8a/libjingle_peerconnection_so.so"}, libs; assert z.read("META-INF/NOTICE") == zipfile.ZipFile(sys.argv[2]).read("META-INF/NOTICE")' "$apk" "$aar"
+          rm -f "$aar" "$apk"
+
       - name: Guard Android Java17 bytecode after JDK25 build
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61
 
