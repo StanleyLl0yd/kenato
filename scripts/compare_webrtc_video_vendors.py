@@ -69,6 +69,15 @@ OPTIONAL_VIDEO_API = ("Camera1Enumerator", "SoftwareVideoEncoderFactory",
 LIB = "jni/arm64-v8a/libjingle_peerconnection_so.so"
 VIDEO_CLASSES = "org/webrtc/"
 MAX_AAR_BYTES = 64 * 1024 * 1024
+PROXY_JAVA_CLASSES = (
+    "PeerConnectionDependencies", "PeerConnectionDependencies$Builder",
+    "PeerConnectionFactory", "PeerConnectionFactory$Builder",
+    "PeerConnectionFactory$Natives", "PeerConnectionFactoryJni",
+    "NativeLifecycleLock", "ProxyType",
+)
+MAX_PROXY_CLASS_BYTES = 512 * 1024
+MAX_PROXY_DISASSEMBLY_BYTES = 512 * 1024
+MAX_PROXY_REPORT_BYTES = 2 * 1024 * 1024
 
 class CompareError(ValueError):
     pass
@@ -104,6 +113,77 @@ def video_class_inventory(api_jar: bytes) -> dict:
         ),
         "java_api_presence_is_not_video_codec_availability": True,
     }
+
+def inspect_pinned_proxy_java(label: str, aar: Path, *, runner=subprocess.run) -> dict:
+    if label not in CURRENT_NOTICE_VENDORS:
+        raise CompareError("Unreviewed Java proxy evidence candidate")
+    if aar.stat().st_size != VENDORS[label][2]:
+        raise CompareError("Unexpected proxy AAR size")
+    verify_pinned(label, hashlib.sha256(aar.read_bytes()).hexdigest(), aar.stat().st_size)
+    with zipfile.ZipFile(aar) as archive:
+        if archive.namelist().count("classes.jar") != 1:
+            raise CompareError("Missing or duplicate proxy API JAR")
+        entry = archive.getinfo("classes.jar")
+        if not 1 <= entry.file_size <= evidence.audit.MAX_JAR_ENTRY_BYTES:
+            raise CompareError("Invalid proxy API JAR size")
+        api = archive.read(entry)
+    classes = {}
+    with zipfile.ZipFile(io.BytesIO(api)) as jar:
+        names = jar.namelist()
+        if len(names) > evidence.audit.MAX_JAR_ENTRIES or len(names) != len(set(names)):
+            raise CompareError("Invalid or duplicate proxy API entries")
+        for name in PROXY_JAVA_CLASSES:
+            member = VIDEO_CLASSES + name + ".class"
+            if member not in names:
+                raise CompareError("Missing expected proxy Java class: " + name)
+            entry = jar.getinfo(member)
+            if not 8 <= entry.file_size <= MAX_PROXY_CLASS_BYTES:
+                raise CompareError("Invalid proxy class size")
+            data = jar.read(entry)
+            if data[:4] != bytes.fromhex("cafebabe") or not 45 <= struct.unpack_from(">H", data, 6)[0] <= 69:
+                raise CompareError("Invalid proxy class header")
+            classes[name] = data
+    version = runner(["javap", "-version"], check=False, capture_output=True, timeout=15)
+    if version.returncode or not isinstance(version.stdout, bytes) or len(version.stdout) > 128:
+        raise CompareError("Cannot identify javap version")
+    tool_version = version.stdout.decode("utf-8", "strict").strip()
+    if not re.fullmatch(r"25(?:[.+-][0-9A-Za-z.+-]+)?", tool_version):
+        raise CompareError("Proxy Java evidence requires JDK25")
+    rows = {}
+    total = 0
+    with tempfile.TemporaryDirectory(prefix="kenato-proxy-javap-") as directory:
+        root = Path(directory)
+        for name, data in classes.items():
+            path = root / (name + ".class")
+            path.write_bytes(data)
+            result = runner(["javap", "-J-Xmx128m", "-p", "-c", "-s", str(path)],
+                            cwd=root, check=False, capture_output=True, timeout=30)
+            output = result.stdout
+            if (result.returncode or not isinstance(output, bytes)
+                    or not 1 <= len(output) <= MAX_PROXY_DISASSEMBLY_BYTES):
+                raise CompareError("Proxy Java disassembly failed: " + name)
+            total += len(output)
+            if total > MAX_PROXY_REPORT_BYTES:
+                raise CompareError("Proxy Java disassembly total exceeds bound")
+            rows[name] = {
+                "entry": VIDEO_CLASSES + name + ".class",
+                "classfile_bytes": len(data),
+                "classfile_sha256": hashlib.sha256(data).hexdigest(),
+                "classfile_major": struct.unpack_from(">H", data, 6)[0],
+                "disassembly_bytes": len(output),
+                "disassembly_sha256": hashlib.sha256(output).hexdigest(),
+                "disassembly": output.decode("utf-8", "strict"),
+            }
+    return {
+        "status": "PINNED_JAVA_DISASSEMBLY_COLLECTED_REVIEW_REQUIRED",
+        "candidate": label, "aar_sha256": VENDORS[label][1],
+        "classes_jar_sha256": hashlib.sha256(api).hexdigest(),
+        "javap_version": tool_version, "rows": rows,
+        "java_code_executed": False, "native_code_executed": False,
+        "source_to_binary_equivalence_proven": False,
+        "native_cve_approved": False, "vendor_approved": False,
+    }
+
 
 def native_pt_load_alignment(data: bytes) -> list[int]:
     native.elf_header(data, "arm64-v8a")
@@ -303,12 +383,14 @@ def verify_current_notice_delivery(label: str, wrapper: Path, aar: Path, root: P
 
 
 def collect(gradlew: Path | None, *, candidate_set: str = "historical",
-            bundletool: Path | None = None,
+            bundletool: Path | None = None, proxy_java: bool = False,
             downloader=evidence.download_snapshot, scanner=native.scan_elf,
             builder=build_disposable_video_api,
             notice_builder=verify_current_notice_delivery) -> dict:
     if candidate_set not in CANDIDATE_SETS:
         raise CompareError("Unreviewed candidate set")
+    if proxy_java and candidate_set != "current":
+        raise CompareError("Java proxy evidence requires current candidates")
     if bundletool is not None:
         if candidate_set != "current" or gradlew is None:
             raise CompareError("Current NOTICE delivery requires current candidates and Gradle")
@@ -317,6 +399,7 @@ def collect(gradlew: Path | None, *, candidate_set: str = "historical",
         "status": "STATIC_RESEARCH_ONLY_NOT_VENDOR_APPROVAL",
         "baseline": "ARM64 Android API26+ / host JDK25 / Android AGP9.4 when build enabled",
         "candidate_set": candidate_set,
+        "proxy_java_evidence_requested": proxy_java,
         "candidates": {},
         "candidate_failures": {},
         "video_codec_working_on_real_device_verified": False,
@@ -332,6 +415,8 @@ def collect(gradlew: Path | None, *, candidate_set: str = "historical",
                 verify_pinned(label, digest, size)
                 info = analyze(label, path, scanner=scanner)
                 report["candidates"][label] = info
+                if proxy_java and label in CURRENT_NOTICE_VENDORS:
+                    info["proxy_java_evidence"] = inspect_pinned_proxy_java(label, path)
                 if gradlew is not None:
                     root = Path(temp) / (label + "-app")
                     baseline = builder(gradlew, path, root)
@@ -359,12 +444,13 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--gradlew", type=Path)
     parser.add_argument("--bundletool", type=Path)
+    parser.add_argument("--proxy-java-evidence", action="store_true")
     parser.add_argument("--candidate-set", choices=tuple(CANDIDATE_SETS),
                         default="historical")
     args = parser.parse_args()
     try:
         report = collect(args.gradlew, candidate_set=args.candidate_set,
-                         bundletool=args.bundletool)
+                         bundletool=args.bundletool, proxy_java=args.proxy_java_evidence)
         code = int(bool(report["candidate_failures"]))
     except (CompareError, OSError, ValueError, zipfile.BadZipFile,
             evidence.EvidenceError, evidence.audit.AarAuditError,
@@ -384,6 +470,9 @@ def main() -> int:
         print(name, "video API classes", details["required_video_api_all_present"],
               "16KiB ELF", details["arm64_pt_load_all_16k"],
               "ARM64 ELF bytes", details["native_library_bytes_by_abi"].get("arm64-v8a"))
+        if "proxy_java_evidence" in details:
+            print(name, "proxy Java evidence:", details["proxy_java_evidence"]["status"],
+                  "class count", len(details["proxy_java_evidence"]["rows"]))
         if "current_notice_delivery" in details:
             print(name, "NOTICE delivery:", details["current_notice_delivery"]["status"])
     for name, failure in report.get("candidate_failures", {}).items():

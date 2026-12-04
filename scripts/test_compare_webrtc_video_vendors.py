@@ -2,8 +2,12 @@
 """Offline negatives for exact-vendor video AAR comparator."""
 from __future__ import annotations
 
+import hashlib
 import io
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 import zipfile
 from unittest import mock
 
@@ -140,6 +144,111 @@ class VideoCompareTests(unittest.TestCase):
                 target.collect(Path("gradlew"), candidate_set="current",
                                bundletool=Path("bad.jar"), downloader=download)
         download.assert_not_called()
+
+    def proxy_aar(self, root, *, missing=None, duplicate=False, bad_header=False):
+        api = io.BytesIO()
+        data = bytes.fromhex("cafebabe00000045") if not bad_header else b"invalid!"
+        with zipfile.ZipFile(api, "w") as jar:
+            for name in target.PROXY_JAVA_CLASSES:
+                if name != missing:
+                    jar.writestr(target.VIDEO_CLASSES + name + ".class", data)
+            if duplicate:
+                with mock.patch("warnings.warn"):
+                    jar.writestr(target.VIDEO_CLASSES + target.PROXY_JAVA_CLASSES[0] + ".class", data)
+        aar = root / "synthetic.aar"
+        with zipfile.ZipFile(aar, "w") as archive:
+            archive.writestr("classes.jar", api.getvalue())
+        pin = ("https://example.invalid/synthetic.aar",
+               hashlib.sha256(aar.read_bytes()).hexdigest(), aar.stat().st_size)
+        return aar, pin, api.getvalue(), data
+
+    def test_proxy_java_pinned_bounded_disassembly(self):
+        label = "shiguredo_m160_8195_0_0"
+        with tempfile.TemporaryDirectory() as directory:
+            aar, pin, api, data = self.proxy_aar(Path(directory))
+            seen = []
+            def run(args, **kwargs):
+                if args == ["javap", "-version"]:
+                    return SimpleNamespace(returncode=0, stdout=b"25.0.2\n")
+                self.assertEqual(args[:5], ["javap", "-J-Xmx128m", "-p", "-c", "-s"])
+                path = Path(args[5])
+                self.assertEqual(path.read_bytes(), data)
+                self.assertEqual(path.parent, kwargs["cwd"])
+                self.assertEqual(kwargs["timeout"], 30)
+                seen.append(path.stem)
+                return SimpleNamespace(returncode=0, stdout=b"synthetic disassembly\n")
+            with mock.patch.dict(target.VENDORS, {label: pin}):
+                report = target.inspect_pinned_proxy_java(label, aar, runner=run)
+            self.assertEqual(tuple(seen), target.PROXY_JAVA_CLASSES)
+            self.assertEqual(set(report["rows"]), set(target.PROXY_JAVA_CLASSES))
+            self.assertEqual(report["aar_sha256"], pin[1])
+            self.assertEqual(report["classes_jar_sha256"], hashlib.sha256(api).hexdigest())
+            for row in report["rows"].values():
+                self.assertEqual(row["classfile_sha256"], hashlib.sha256(data).hexdigest())
+                self.assertEqual(row["classfile_major"], 69)
+                self.assertEqual(row["disassembly_sha256"], hashlib.sha256(
+                    row["disassembly"].encode()).hexdigest())
+            for key in ("java_code_executed", "native_code_executed",
+                        "source_to_binary_equivalence_proven", "native_cve_approved", "vendor_approved"):
+                self.assertFalse(report[key])
+
+    def test_proxy_java_rejects_bad_pin_scope_and_archive_before_tool(self):
+        label = "shiguredo_m160_8195_0_0"
+        run = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            aar, pin, _, _ = self.proxy_aar(root)
+            with self.assertRaises(target.CompareError):
+                target.inspect_pinned_proxy_java(label, aar, runner=run)
+            with self.assertRaises(target.CompareError):
+                target.inspect_pinned_proxy_java("unreviewed", aar, runner=run)
+            for options in ({"missing": "ProxyType"}, {"duplicate": True}, {"bad_header": True}):
+                aar, pin, _, _ = self.proxy_aar(root, **options)
+                with mock.patch.dict(target.VENDORS, {label: pin}):
+                    with self.assertRaises(target.CompareError):
+                        target.inspect_pinned_proxy_java(label, aar, runner=run)
+        run.assert_not_called()
+
+    def test_proxy_java_rejects_wrong_jdk_and_output_bounds(self):
+        label = "shiguredo_m160_8195_0_0"
+        with tempfile.TemporaryDirectory() as directory:
+            aar, pin, _, _ = self.proxy_aar(Path(directory))
+            version = SimpleNamespace(returncode=0, stdout=b"25\n")
+            with mock.patch.dict(target.VENDORS, {label: pin}):
+                wrong = mock.Mock(return_value=SimpleNamespace(returncode=0, stdout=b"17\n"))
+                with self.assertRaises(target.CompareError):
+                    target.inspect_pinned_proxy_java(label, aar, runner=wrong)
+                self.assertEqual(wrong.call_count, 1)
+                for result in (SimpleNamespace(returncode=1, stdout=b"error"),
+                               SimpleNamespace(returncode=0, stdout=b""),
+                               SimpleNamespace(returncode=0, stdout=b"x" * (target.MAX_PROXY_DISASSEMBLY_BYTES + 1))):
+                    run = mock.Mock(side_effect=[version, result])
+                    with self.assertRaises(target.CompareError):
+                        target.inspect_pinned_proxy_java(label, aar, runner=run)
+                with mock.patch.object(target, "MAX_PROXY_REPORT_BYTES", 3):
+                    run = mock.Mock(side_effect=[version, SimpleNamespace(returncode=0, stdout=b"1234")])
+                    with self.assertRaises(target.CompareError):
+                        target.inspect_pinned_proxy_java(label, aar, runner=run)
+
+    def test_proxy_java_scope_and_evidence_survive_failed_build(self):
+        download = mock.Mock()
+        with self.assertRaises(target.CompareError):
+            target.collect(None, candidate_set="historical", proxy_java=True, downloader=download)
+        download.assert_not_called()
+        def fetch(url, destination, *, max_bytes):
+            return next((digest, size) for candidate_url, digest, size
+                        in target.CURRENT_VENDORS.values() if candidate_url == url)
+        java = mock.Mock(return_value={"vendor_approved": False})
+        builder = mock.Mock(side_effect=target.CompareError("Gradle failure"))
+        with mock.patch.object(target, "analyze", side_effect=lambda *a, **k: {}), mock.patch.object(
+                target, "inspect_pinned_proxy_java", java):
+            report = target.collect(Path("gradlew"), candidate_set="current", proxy_java=True,
+                                    downloader=fetch, builder=builder)
+        self.assertEqual({call.args[0] for call in java.call_args_list}, target.CURRENT_NOTICE_VENDORS)
+        self.assertEqual({key for key, row in report["candidates"].items() if "proxy_java_evidence" in row},
+                         target.CURRENT_NOTICE_VENDORS)
+        self.assertEqual(set(report["candidate_failures"]), set(target.CURRENT_VENDORS))
+        self.assertFalse(report["vendor_approved"])
 
     def test_unknown_candidate_set_fails_before_download(self):
         download = mock.Mock()

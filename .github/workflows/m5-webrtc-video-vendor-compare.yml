@@ -67,7 +67,7 @@ jobs:
       - name: Inspect exact pinned AARs and test current NOTICE delivery without JNI
         run: >
           python3 scripts/compare_webrtc_video_vendors.py
-          --candidate-set current --gradlew ./gradlew
+          --candidate-set current --gradlew ./gradlew --proxy-java-evidence
           --bundletool /tmp/kenato-bundletool-1.18.3.jar
           --output /tmp/kenato-m5-video-vendor-compare.json
       - name: Archive bounded JSON evidence only, never publisher AAR or APK
