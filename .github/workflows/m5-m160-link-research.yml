@@ -1,0 +1,75 @@
+name: M5 M160 isolated ARM64 link evidence
+
+on:
+  push:
+    branches: [m5/m160-link-research]
+    paths:
+      - .github/workflows/m5-m160-link-research.yml
+      - scripts/collect_m160_link_evidence.py
+
+permissions: {}
+
+concurrency:
+  group: m5-m160-isolated-link-research
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: Rebuild ARM64 AAR and capture native link evidence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      DEPOT_TOOLS_UPDATE: "0"
+      GIT_AUTHOR_NAME: Kenato link research
+      GIT_AUTHOR_EMAIL: m160-research@users.noreply.github.com
+      GIT_COMMITTER_NAME: Kenato link research
+      GIT_COMMITTER_EMAIL: m160-research@users.noreply.github.com
+    steps:
+      - name: Check out the isolated research branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify repository guards
+        run: |
+          python3 scripts/verify_ci_supply_chain.py
+          python3 scripts/verify_m5_media_boundary.py
+      - name: Check out the exact producer recipe
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shiguredo-webrtc-build/webrtc-build
+          ref: 0e4ac19e375bd93004d6ea14daeab3f50afcb04d
+          path: producer
+          persist-credentials: false
+      - name: Prepare the disposable builder
+        run: |
+          set -euo pipefail
+          test "$(git -C producer rev-parse HEAD)" = 0e4ac19e375bd93004d6ea14daeab3f50afcb04d
+          grep -Fx WEBRTC_COMMIT=af168e84bf68c2224eb4646cb142d0552276cf8e producer/VERSION
+          grep -Fx WEBRTC_BUILD_VERSION=160.8195.0.0 producer/VERSION
+          echo '0dca54631a8c9f7b213a10e0676b1caa310e2ec5c9f6c66e21f67b7f7b2b2d00  producer/run.py' | sha256sum -c -
+          echo 'fdc7ee1f24f2945070bd4a692527aaa8e46f1b796e2acfa7422114a2a880aa49  producer/patches/revert_siso.patch' | sha256sum -c -
+          depot=producer/_source/android_sdk/depot_tools
+          git init -q "$depot"
+          git -C "$depot" fetch --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git af771c7c1bf7ad25850d41a535bf476101f4a
+          git -C "$depot" checkout --detach FETCH_HEAD
+          test "$(git -C "$depot" rev-parse HEAD)" = af771c7c1bf7ad25850d41a535bf476101f4a
+          df -h .
+          python3 scripts/collect_m160_link_evidence.py --retain-response producer/run.py
+      - name: Build the producer ARM64 AAR with Ninja response retention
+        working-directory: producer
+        run: python3 run.py build android_sdk --no-history
+      - name: Capture the response file and compare the diagnostic relink
+        run: >
+          python3 scripts/collect_m160_link_evidence.py
+          --source producer/_source/android_sdk/webrtc/src
+          --output "$RUNNER_TEMP/m160-link-evidence"
+      - name: Upload link records and hashes
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m160-arm64-rebuilt-link-records
+          path: ${{ runner.temp }}/m160-link-evidence/
+          retention-days: 7
+          if-no-files-found: ignore
