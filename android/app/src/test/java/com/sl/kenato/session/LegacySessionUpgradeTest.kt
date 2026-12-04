@@ -124,7 +124,7 @@ class LegacySessionUpgradeTest {
             f.activation().activate(f.fixture.owner, f.fixture.contacts)
         }
         f.source.bytes = SessionStateCodec.encode(f.fixture.state)
-        assertThrows(SessionStateException::class.java) { f.activation().state() }
+        assertEquals(SessionActivationState.RETIREMENT_PENDING, f.activation().state())
     }
 
     @Test
@@ -143,7 +143,7 @@ class LegacySessionUpgradeTest {
     }
 
     @Test
-    fun failedLegacyRetirementBlocksRestartEvenWithCommittedTarget() {
+    fun failedLegacyRetirementRequiresExplicitVerifiedCompletionAfterRestart() {
         val f = ActivationFixture()
         f.source.failClear = true
         assertThrows(SessionStateException::class.java) {
@@ -152,8 +152,71 @@ class LegacySessionUpgradeTest {
         assertFalse(f.fixture.oldKeys.hasWrappingKey())
         assertTrue(f.fixture.newKeys.hasWrappingKey())
         assertTrue(f.source.bytes != null)
-        assertTrue(f.target().read() != null)
-        assertThrows(SessionStateException::class.java) { f.activation().state() }
+        val committed = requireNotNull(f.destination.bytes).copyOf()
+        assertEquals(SessionActivationState.RETIREMENT_PENDING, f.activation().state())
+        f.source.failClear = false
+        val restarted = f.activation()
+        restarted.finishRetirement(f.fixture.owner, f.fixture.contacts)
+        assertEquals(SessionActivationState.ACTIVE, restarted.state())
+        assertEquals(null, f.source.bytes)
+        assertArrayEquals(committed, f.destination.bytes)
+        assertFalse(f.fixture.oldKeys.hasWrappingKey())
+        assertTrue(f.fixture.inspected.all { key -> key.all { it == 0.toByte() } })
+    }
+
+    @Test
+    fun retirementRecoveryRejectsChangedSourceAndWrongOwnerWithoutDeletingAnything() {
+        val f = ActivationFixture()
+        f.source.failClear = true
+        assertThrows(SessionStateException::class.java) {
+            f.activation().activate(f.fixture.owner, f.fixture.contacts)
+        }
+        f.source.failClear = false
+        val original = requireNotNull(f.source.bytes).copyOf()
+        val committed = requireNotNull(f.destination.bytes).copyOf()
+        val changed = f.fixture.state.copy(account = f.fixture.state.account.copy(publicationRevision = 8))
+        f.source.bytes = SessionStateCodec.encode(changed)
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(f.fixture.owner, f.fixture.contacts)
+        }
+        assertArrayEquals(SessionStateCodec.encode(changed), f.source.bytes)
+        f.source.bytes = original
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(ByteArray(32) { 0x7f }, f.fixture.contacts)
+        }
+        assertArrayEquals(original, f.source.bytes)
+        assertArrayEquals(committed, f.destination.bytes)
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(f.fixture.owner, null)
+        }
+        f.fixture.inspectedSessionId = "wrong-session"
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(f.fixture.owner, f.fixture.contacts)
+        }
+        assertArrayEquals(original, f.source.bytes)
+        assertArrayEquals(committed, f.destination.bytes)
+        assertTrue(f.fixture.inspected.all { key -> key.all { it == 0.toByte() } })
+    }
+
+    @Test
+    fun retirementRecoveryCannotCreateOrChooseAnEpoch() {
+        val f = ActivationFixture()
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(f.fixture.owner, f.fixture.contacts)
+        }
+        f.source.failClear = true
+        assertThrows(SessionStateException::class.java) {
+            f.activation().activate(f.fixture.owner, f.fixture.contacts)
+        }
+        f.source.failClear = false
+        val original = requireNotNull(f.source.bytes).copyOf()
+        f.destination.bytes = requireNotNull(f.destination.bytes).copyOf().also {
+            it[it.lastIndex] = (it.last().toInt() xor 1).toByte()
+        }
+        assertThrows(SessionStateException::class.java) {
+            f.activation().finishRetirement(f.fixture.owner, f.fixture.contacts)
+        }
+        assertArrayEquals(original, f.source.bytes)
     }
 
     @Test

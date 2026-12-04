@@ -1,7 +1,7 @@
 package com.sl.kenato.session
 
 internal enum class SessionActivationState {
-    EMPTY, LEGACY, ACTIVE,
+    EMPTY, LEGACY, RETIREMENT_PENDING, ACTIVE,
 }
 
 /**
@@ -92,6 +92,49 @@ internal class LegacySessionActivation(
         }
     }
 
+    /** Explicit retry after restart, limited to a committed target and retired old key. */
+    @Synchronized
+    fun finishRetirement(ownerIdentityId: ByteArray, contactState: ByteArray?) {
+        requireCertain()
+        val source = legacy.read() ?: throw SessionStateException("Legacy M3 residue is missing")
+        try {
+            val destination = target.read() ?: throw SessionStateException("Committed M3 state is missing")
+            try {
+                if (classify(source, destination) != SessionActivationState.RETIREMENT_PENDING) {
+                    throw SessionStateException("M3 retirement recovery is not eligible")
+                }
+                upgrade.verifyRetirement(source, destination, ownerIdentityId, contactState)
+                requireDestination(destination)
+                val unchanged = legacy.read()
+                try {
+                    if (unchanged == null || !unchanged.contentEquals(source) ||
+                        oldKeys.hasWrappingKey() || !newKeys.hasWrappingKey()
+                    ) {
+                        throw SessionStateException("M3 retirement recovery state changed")
+                    }
+                } finally {
+                    unchanged?.zeroize()
+                }
+                uncertain = true
+                if (!legacy.clear()) throw SessionStateException("Legacy M3 state retirement failed")
+                val remaining = legacy.read()
+                try {
+                    if (remaining != null || oldKeys.hasWrappingKey() || !newKeys.hasWrappingKey()) {
+                        throw SessionStateException("M3 retirement recovery verification failed")
+                    }
+                } finally {
+                    remaining?.zeroize()
+                }
+                requireDestination(destination)
+                uncertain = false
+            } finally {
+                destination.zeroize()
+            }
+        } finally {
+            source.zeroize()
+        }
+    }
+
     private fun classify(source: ByteArray?, destination: ByteArray?): SessionActivationState {
         val old = oldKeys.hasWrappingKey()
         val fresh = newKeys.hasWrappingKey()
@@ -101,6 +144,7 @@ internal class LegacySessionActivation(
                 SessionStateCodec.decode(source)
                 SessionActivationState.LEGACY
             }
+            source != null && destination != null && !old && fresh -> SessionActivationState.RETIREMENT_PENDING
             source == null && destination != null && !old && fresh -> SessionActivationState.ACTIVE
             else -> throw SessionStateException("Ambiguous M3 activation; explicit recovery required")
         }

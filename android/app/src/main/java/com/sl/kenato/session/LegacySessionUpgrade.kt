@@ -26,6 +26,53 @@ internal class LegacySessionUpgrade(
         if (oldKeys === newKeys || !oldKeys.hasWrappingKey() || !newKeys.hasWrappingKey()) {
             throw SessionStateException("M3 upgrade requires separate available wrapping keys")
         }
+        return SessionStateCodec.encode(
+            inspectState(validateState(legacy, ownerIdentityId, contactState), oldKeys, rewrap = true),
+        )
+    }
+
+    /**
+     * Only a previously authenticated KAE2 destination can authorize retirement.
+     * The old key is already absent; the residual legacy file is never imported.
+     */
+    fun verifyRetirement(
+        legacy: ByteArray,
+        committed: ByteArray,
+        ownerIdentityId: ByteArray,
+        contactState: ByteArray?,
+    ) {
+        if (oldKeys === newKeys || oldKeys.hasWrappingKey() || !newKeys.hasWrappingKey()) {
+            throw SessionStateException("M3 retirement recovery requires only the new wrapping key")
+        }
+        val source = validateState(legacy, ownerIdentityId, contactState)
+        val target = validateState(committed, ownerIdentityId, contactState)
+        if (source.sessions.size != target.sessions.size) {
+            throw SessionStateException("M3 retirement source and destination differ")
+        }
+        // Only wrapping envelopes may differ. Never use legacy bytes as active state.
+        val normalized = SessionStateCodec.encode(source.copy(
+            account = source.account.copy(snapshot = source.account.snapshot.copy(
+                wrappedPickleKey = target.account.snapshot.wrappedPickleKey,
+            )),
+            sessions = source.sessions.zip(target.sessions).map { (old, fresh) ->
+                old.copy(snapshot = old.snapshot.copy(wrappedPickleKey = fresh.snapshot.wrappedPickleKey))
+            },
+        ))
+        try {
+            if (!normalized.contentEquals(committed)) {
+                throw SessionStateException("M3 retirement source and destination differ")
+            }
+        } finally {
+            normalized.zeroize()
+        }
+        inspectState(target, newKeys, rewrap = false)
+    }
+
+    private fun validateState(
+        legacy: ByteArray,
+        ownerIdentityId: ByteArray,
+        contactState: ByteArray?,
+    ): SessionState {
         val state = SessionStateCodec.decode(legacy)
         if (!state.ownerIdentityId.contentEquals(ownerIdentityId)) {
             throw SessionStateException("M3 upgrade owner mismatch")
@@ -74,9 +121,17 @@ internal class LegacySessionUpgrade(
             }
         }
 
+        return state
+    }
+
+    private fun inspectState(
+        state: SessionState,
+        keys: SessionPickleKeyBackend,
+        rewrap: Boolean,
+    ): SessionState {
         val account = state.account
         val newAccount = account.copy(
-            snapshot = rewrap(account.snapshot, SessionKeyAad.account(state.ownerIdentityId, account.accountGeneration)) {
+            snapshot = inspectSnapshot(account.snapshot, SessionKeyAad.account(state.ownerIdentityId, account.accountGeneration), keys, rewrap) {
                 val public = inspectAccount(it)
                 if (!public.olmEd25519IdentityKey.contentEquals(account.olmEd25519IdentityKey) ||
                     !public.olmCurve25519IdentityKey.contentEquals(account.olmCurve25519IdentityKey) ||
@@ -94,24 +149,27 @@ internal class LegacySessionUpgrade(
                 state.ownerIdentityId, account.accountGeneration, session.localContactId,
                 session.peerIdentityId, session.peerAccountGeneration, session.sessionId,
             )
-            session.copy(snapshot = rewrap(session.snapshot, aad) {
+            session.copy(snapshot = inspectSnapshot(session.snapshot, aad, keys, rewrap) {
                 if (inspectSession(it) != session.sessionId) {
                     throw SessionStateException("M3 upgrade native session mismatch")
                 }
             })
         }
-        return SessionStateCodec.encode(state.copy(account = newAccount, sessions = sessions))
+        return state.copy(account = newAccount, sessions = sessions)
     }
 
-    private fun rewrap(
+    private fun inspectSnapshot(
         snapshot: WrappedSessionSnapshot,
         aad: ByteArray,
+        keys: SessionPickleKeyBackend,
+        rewrap: Boolean,
         inspect: (NativeSessionSnapshot) -> Unit,
     ): WrappedSessionSnapshot {
-        val key = oldKeys.unwrap(snapshot.wrappedPickleKey, aad)
+        val key = keys.unwrap(snapshot.wrappedPickleKey, aad)
         try {
             if (key.size != 32) throw SessionStateException("M3 upgrade pickle key size mismatch")
             inspect(NativeSessionSnapshot(snapshot.ciphertext, key))
+            if (!rewrap) return snapshot
             val wrapped = newKeys.wrap(key, aad)
             val verified = newKeys.unwrap(wrapped, aad)
             try {

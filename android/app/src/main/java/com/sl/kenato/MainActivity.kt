@@ -115,7 +115,7 @@ private fun KenatoApp(
 ) {
     val state = controller.state
     val context = LocalContext.current
-    var confirmStorageUpgrade by remember { mutableStateOf(false) }
+    var confirmStorageUpgrade by remember { mutableStateOf<M5SessionSetupStatus?>(null) }
     var originInput by rememberSaveable { mutableStateOf(state.serviceOrigin) }
     // Invitations and unsent E2EE drafts must not enter Android SavedState plaintext.
     var inviteInput by remember { mutableStateOf("") }
@@ -351,28 +351,44 @@ private fun KenatoApp(
                 AcceptanceSection(title = "Secure storage upgrade") {
                     Text("Upgrade existing session storage before starting secure messaging. Your identity, contacts and history are retained. The change is one-way.")
                     Button(
-                        onClick = { confirmStorageUpgrade = true },
+                        onClick = { confirmStorageUpgrade = M5SessionSetupStatus.UPGRADE_REQUIRED },
                         enabled = !state.busy,
                     ) { Text("Upgrade storage") }
+                }
+            } else if (state.sessionSetupStatus == M5SessionSetupStatus.RETIREMENT_REQUIRED) {
+                AcceptanceSection(title = "Finish secure storage upgrade") {
+                    Text("An interrupted upgrade left an old storage file. Messaging and calls remain blocked. Kenato can try to verify the committed secure storage and remove only the retired file.")
+                    Button(
+                        onClick = { confirmStorageUpgrade = M5SessionSetupStatus.RETIREMENT_REQUIRED },
+                        enabled = !state.busy,
+                    ) { Text("Finish upgrade") }
                 }
             } else if (state.sessionSetupStatus == M5SessionSetupStatus.RECOVERY_REQUIRED) {
                 AcceptanceSection(title = "Secure storage unavailable") {
                     Text("Session storage is inconsistent. Messaging and calls are blocked. No keys or data will be reset automatically.")
                 }
             }
-            if (confirmStorageUpgrade && state.sessionSetupStatus == M5SessionSetupStatus.UPGRADE_REQUIRED) {
+            val confirmedStatus = confirmStorageUpgrade
+            if (confirmedStatus != null && state.sessionSetupStatus == confirmedStatus) {
+                val finishRetirement = confirmedStatus == M5SessionSetupStatus.RETIREMENT_REQUIRED
                 AlertDialog(
-                    onDismissRequest = { confirmStorageUpgrade = false },
-                    title = { Text("Upgrade secure storage?") },
-                    text = { Text("This one-way change preserves existing session keys and history. Keep Kenato open during the upgrade. If interrupted, explicit recovery may be required. Do not downgrade.") },
+                    onDismissRequest = { confirmStorageUpgrade = null },
+                    title = { Text(if (finishRetirement) "Finish storage upgrade?" else "Upgrade secure storage?") },
+                    text = {
+                        Text(if (finishRetirement) {
+                            "Kenato will verify the committed state, identity and contacts before removing the retired file. No identity or keys will be reset. If verification fails, storage stays blocked."
+                        } else {
+                            "This one-way change preserves existing session keys and history. Keep Kenato open during the upgrade. If interrupted, explicit recovery may be required. Do not downgrade."
+                        })
+                    },
                     confirmButton = {
                         TextButton(onClick = {
-                            confirmStorageUpgrade = false
-                            controller.activateLegacySessionStorage()
-                        }) { Text("Upgrade") }
+                            confirmStorageUpgrade = null
+                            controller.activateLegacySessionStorage(finishRetirement)
+                        }) { Text(if (finishRetirement) "Finish" else "Upgrade") }
                     },
                     dismissButton = {
-                        TextButton(onClick = { confirmStorageUpgrade = false }) { Text("Cancel") }
+                        TextButton(onClick = { confirmStorageUpgrade = null }) { Text("Cancel") }
                     },
                 )
             }

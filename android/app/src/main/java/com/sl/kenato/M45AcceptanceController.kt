@@ -303,19 +303,21 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             }
         }
 
-    fun activateLegacySessionStorage() =
-        launchOperation("Session storage upgraded; start secure messaging when ready", requiresReadyStorage = false) {
+    fun activateLegacySessionStorage(finishRetirement: Boolean = false) =
+        launchOperation("Session storage ready; start secure messaging when ready", requiresReadyStorage = false) {
             check(foreground) { "Storage upgrade requires a foreground confirmation" }
             processGate.localTrustMutation(localTrustOwner) {
                 check(runtime == null) { "Close the runtime before storage upgrade" }
                 val storage = requireNotNull(M5SessionStorage.forCandidate(appContext))
-                check(storage.setupStatus() == M5SessionSetupStatus.UPGRADE_REQUIRED) {
-                    "No eligible legacy storage upgrade"
+                val requiredStatus = if (finishRetirement) M5SessionSetupStatus.RETIREMENT_REQUIRED
+                else M5SessionSetupStatus.UPGRADE_REQUIRED
+                check(storage.setupStatus() == requiredStatus) {
+                    "No eligible confirmed storage operation"
                 }
                 check(preferences.edit().putBoolean(KEY_MESSAGING_ENABLED, false).commit()) {
                     "Unable to disable automatic messaging start"
                 }
-                storage.activateLegacy()
+                storage.activateLegacy(finishRetirement)
                 clearEphemeralVoiceQr()
             }
         }

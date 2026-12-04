@@ -11,7 +11,7 @@ import com.sl.kenato.storage.M45CrossProcessLease
 import com.sl.kenato.storage.ProcessLocalOwnerRegistry
 
 internal enum class M5SessionSetupStatus {
-    READY, UPGRADE_REQUIRED, RECOVERY_REQUIRED,
+    READY, UPGRADE_REQUIRED, RETIREMENT_REQUIRED, RECOVERY_REQUIRED,
 }
 
 /**
@@ -53,6 +53,7 @@ internal class M5SessionStorage private constructor(private val context: Context
                 }
                 SessionActivationState.ACTIVE -> M5SessionSetupStatus.READY
                 SessionActivationState.LEGACY -> M5SessionSetupStatus.UPGRADE_REQUIRED
+                SessionActivationState.RETIREMENT_PENDING -> M5SessionSetupStatus.RETIREMENT_REQUIRED
             }
         } catch (_: Exception) {
             M5SessionSetupStatus.RECOVERY_REQUIRED
@@ -75,6 +76,10 @@ internal class M5SessionStorage private constructor(private val context: Context
             setup = M5SessionSetupStatus.UPGRADE_REQUIRED
             throw SessionStateException("Explicit M3 storage upgrade required")
         }
+        if (state == SessionActivationState.RETIREMENT_PENDING) {
+            setup = M5SessionSetupStatus.RETIREMENT_REQUIRED
+            throw SessionStateException("Explicit M3 retirement recovery required")
+        }
         repositoryIssued = true
         setup = M5SessionSetupStatus.READY
         return LocalSessionRepository(engine, newKeys, target)
@@ -82,7 +87,7 @@ internal class M5SessionStorage private constructor(private val context: Context
 
     /** Explicit foreground user action; no WSS start, contact or history write. */
     @Synchronized
-    fun activateLegacy() {
+    fun activateLegacy(finishRetirement: Boolean = false) {
         lease.requireActive()
         check(!repositoryIssued) { "Stop the M3 owner before storage activation" }
         val identity = LocalIdentityRepository.create(context).current()
@@ -93,15 +98,19 @@ internal class M5SessionStorage private constructor(private val context: Context
             val historyBytes = history.read()
             try {
                 validateRetainedHistory(owner, contactBytes, historyBytes)
-                activation.activate(owner, contactBytes)
+                if (finishRetirement) activation.finishRetirement(owner, contactBytes)
+                else activation.activate(owner, contactBytes)
                 setup = M5SessionSetupStatus.READY
             } finally {
                 historyBytes?.fill(0)
             }
         } catch (error: Exception) {
             setup = try {
-                if (activation.state() == SessionActivationState.LEGACY) M5SessionSetupStatus.UPGRADE_REQUIRED
-                else M5SessionSetupStatus.RECOVERY_REQUIRED
+                when (activation.state()) {
+                    SessionActivationState.LEGACY -> M5SessionSetupStatus.UPGRADE_REQUIRED
+                    SessionActivationState.RETIREMENT_PENDING -> M5SessionSetupStatus.RETIREMENT_REQUIRED
+                    else -> M5SessionSetupStatus.RECOVERY_REQUIRED
+                }
             } catch (_: Exception) {
                 M5SessionSetupStatus.RECOVERY_REQUIRED
             }
