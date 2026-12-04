@@ -1,6 +1,18 @@
 # Kenato Roadmap
 
-Kenato is developed milestone-first. Scope expands only after the current milestone's exit criteria are satisfied.
+Kenato is developed product-first, with milestone exit criteria preserving security and scope. Prioritize usable releases, existing component integration and actual user scenarios over research volume.
+
+## Release path (owner direction 2026-12-04)
+
+| Target (indicative) | Product outcome |
+|---|---|
+| v0.0.5 / M5 | Verified foreground one-to-one Opus voice on ARM64, existing E2EE messaging, closed physical cohort, direct P2P limitations |
+| v0.1.0 / M6 | Mobile incoming calls, background/lock-screen lifecycle, notifications and audio routing |
+| v0.2.0 / M7 | Reviewed STUN/TURN decision, reliable network traversal and recovery |
+| v0.5.0 / M8–M10 | Wider device cohort, quality, battery, UX, install/update, security and release preparation |
+| v1.0.0 / M11 | Verified signed Android release, reviewed deployment and RuStore readiness |
+
+Targets are indicative, not a change to immutable numeric release conventions. M6 and later feature work remain deferred until M5 exits. Google Play, 1:1 video and iOS follow separately. No new server, TURN or implicit STUN for M5.
 
 ## M0 — Foundation
 
@@ -107,6 +119,7 @@ Exit: `0.0.1` remains the immutable signed baseline; the acceptance-capable nume
 
 Status: **Active** (2026-10-09; tracker #84). **Delivery scope frozen 2026-11-10:** one verified, consented, end-to-end encrypted, one-to-one **audio** call between two physical Android phones. Focus on integrating existing components into an auditable call path, not expanding independent research prototypes. This does not relax the exact-native/vendor, cryptographic, storage-continuity, licensing, or physical-release gates (#88, #116, #87).
 
+- Active integration path: #217, selected exact M160.8195.0.0 AAR SHA-256 `64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5`. Retain #172 as evidence; close only material unresolved native/security/license risks, not an exhaustive upstream audit.
 - Android single-owner, durable encrypted signaling/ACK/effect admission, explicit M2-pinned identity and single-use voice-v2 consent;
 - audio-only WebRTC + Opus; one exact-keyed PeerConnection, explicit microphone permission and deterministic teardown;
 - **direct P2P ICE only** for M5: no Kenato TURN/coturn/server component and no implicit third-party STUN service. STUN is a separate privacy/architecture decision. Without a relay, CGNAT/restrictive NAT failures are an accepted, user-visible limitation, not a reason for a plaintext downgrade;

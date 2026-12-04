@@ -225,6 +225,18 @@ internal class ContactLocalState(
     fun contacts(ownerIdentityId: ByteArray): List<PinnedContact> =
         load(ownerIdentityId).contacts.map(PinnedContact::copyDeep)
 
+    /** Borrow the committed M2 bytes under the authoritative owner monitor for M3 migration. */
+    @Synchronized
+    fun <T> withCommittedSnapshot(action: (ByteArray?) -> T): T {
+        requireCertainCommit()
+        val snapshot = store.read()
+        return try {
+            action(snapshot)
+        } finally {
+            snapshot?.fill(0)
+        }
+    }
+
     /** Must be called only as part of an explicit destructive local-identity recovery flow. */
     @Synchronized
     fun clearForIdentityRecovery() {

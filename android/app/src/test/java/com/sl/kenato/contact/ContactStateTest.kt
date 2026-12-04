@@ -208,6 +208,29 @@ class ContactStateTest {
             restarted.requireMatchingPin(owner, uncommitted.localId, peerId, peer)
         }
         assertThrows(ContactStateException::class.java) { restarted.contacts(owner) }
+        assertThrows(ContactStateException::class.java) {
+            restarted.withCommittedSnapshot { throw AssertionError("Uncertain snapshot was exposed") }
+        }
+    }
+
+    @Test
+    fun committedSnapshotIsBorrowedAndClearedOnCallbackFailure() {
+        val owner = ByteArray(CONTACT_ID_BYTES) { 1 }
+        val store = MemoryContactStateStore()
+        val local = ContactLocalState(store, deterministicRandom())
+        local.reservePublication(owner, ByteArray(32) { 2 })
+        val durable = requireNotNull(store.value).copyOf()
+        var borrowed: ByteArray? = null
+        assertThrows(IllegalStateException::class.java) {
+            local.withCommittedSnapshot { snapshot ->
+                borrowed = requireNotNull(snapshot)
+                assertArrayEquals(durable, borrowed)
+                throw IllegalStateException("Synthetic migration failure")
+            }
+        }
+        assertTrue(requireNotNull(borrowed).all { it == 0.toByte() })
+        assertArrayEquals(durable, store.value)
+        local.withCommittedSnapshot { assertArrayEquals(durable, it) }
     }
 
     @Test

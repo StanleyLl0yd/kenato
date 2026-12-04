@@ -339,6 +339,7 @@ Kenato does not claim to provide:
 - protection against a malicious server retaining M4 ciphertext/metadata longer than the implementation's intended retention policy;
 - background/push messaging, notification preview, multi-device messaging, or voice-call behavior as part of M4 minimal messaging; those belong to later reviewed milestones;
 - guaranteed recovery of identity/history after device loss when no secure backup exists.
+- recovery of arbitrary mixed or uncertain M5 epoch state. The isolated candidate's explicit retirement completion may remove only the residual legacy file after restart, with the old wrapping key already absent and one authenticated destination epoch, matching canonical state apart from wrapping envelopes, and current owner/pin/history and native-pickle validation. No key creation/deletion, epoch selection, protected-state rewrite, legacy fallback or identity reset. This does not establish legacy pre-import freshness; signed-package activation and independent physical review remain open.
 
 These limitations must not be obscured in marketing.
 

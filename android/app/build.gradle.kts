@@ -1,4 +1,6 @@
 import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -25,6 +27,16 @@ check(!hasAnyReleaseSigning || hasReleaseSigning) {
     "Release signing configuration is incomplete; set all four Kenato release-signing variables or none"
 }
 
+// The owner selected the exact M160 ARM64 dependency for foreground voice integration.
+// Until the runtime and physical gates pass, this is a distinct unsigned-for-release app variant.
+val m160Aar = providers.gradleProperty("kenatoM160Aar").orNull?.let { file(it) }
+val m160Enabled = m160Aar != null
+check(!m160Enabled || !hasAnyReleaseSigning) { "M160 candidate cannot access release signing" }
+check(!m160Enabled || providers.gradleProperty("kenatoM5StorageProbe").orNull != "true")
+val m160ExpectedSha = "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5"
+val m160ExpectedSize = 14972622L
+val m160NoticePath = layout.buildDirectory.dir("generated/m160VoiceAssets").get().asFile.absolutePath
+
 android {
     namespace = "com.sl.kenato"
     compileSdk = 37
@@ -39,6 +51,10 @@ android {
 
         ndk {
             abiFilters += setOf("armeabi-v7a", "arm64-v8a", "x86_64")
+            if (m160Enabled) {
+                abiFilters.clear()
+                abiFilters += "arm64-v8a"
+            }
         }
     }
 
@@ -54,6 +70,22 @@ android {
     }
 
     buildTypes {
+        if (m160Enabled) {
+            create("m160Voice") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".m160voice"
+                versionNameSuffix = "-m160voice"
+                matchingFallbacks += listOf("debug")
+            }
+        }
+        if (providers.gradleProperty("kenatoM5StorageProbe").orNull == "true") {
+            create("m5StorageProbe") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".m5storageprobe"
+                versionNameSuffix = "-m5storageprobe"
+                matchingFallbacks += listOf("debug")
+            }
+        }
         release {
             isMinifyEnabled = true
             if (hasReleaseSigning) {
@@ -82,6 +114,7 @@ android {
     }
 
     sourceSets {
+        if (m160Enabled) getByName("m160Voice").assets.directories.add(m160NoticePath)
         getByName("main") {
             // The native build is an explicit CI/release prerequisite, so this is a static input.
             // Resolve the Provider before passing it to AGP's legacy source-set API: AGP 9 expects
@@ -95,6 +128,54 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+androidComponents {
+    beforeVariants { variant ->
+        if (m160Enabled) variant.enable = variant.buildType == "m160Voice"
+    }
+}
+
+if (m160Aar != null) {
+    val verifyM160Artifact = tasks.register("verifyM160Artifact") {
+        val artifact = m160Aar.absolutePath
+        val expectedSize = m160ExpectedSize
+        val expectedSha = m160ExpectedSha
+        val noticeRoot = m160NoticePath
+        inputs.file(artifact)
+        inputs.property("expectedSha", expectedSha)
+        inputs.property("expectedSize", expectedSize)
+        outputs.dir(noticeRoot)
+        doLast {
+            val source = File(artifact)
+            check(source.isFile && source.length() == expectedSize) { "Invalid M160 artifact length" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            source.inputStream().use { stream ->
+                val buffer = ByteArray(65536)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            check(digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) } == expectedSha) {
+                "M160 artifact digest mismatch"
+            }
+            ZipFile(source).use { zip ->
+                val entries = zip.entries().asSequence().filter { it.name == "META-INF/NOTICE" }.toList()
+                check(entries.size == 1 && entries.single().size == 202764L)
+                val notice = zip.getInputStream(entries.single()).use { it.readNBytes(202765) }
+                check(notice.size == 202764)
+                val noticeSha = MessageDigest.getInstance("SHA-256").digest(notice)
+                    .joinToString("") { "%02x".format(it.toInt() and 255) }
+                check(noticeSha == "5a1e540270fef7b87844cc78d198025f9943f1d46bb5f356cd79cf158a7c0ef1")
+                val target = File(noticeRoot, "kenato/licenses/m160/NOTICE.txt")
+                check(target.parentFile.isDirectory || target.parentFile.mkdirs())
+                target.writeBytes(notice)
+            }
+        }
+    }
+    tasks.named("preBuild").configure { dependsOn(verifyM160Artifact) }
 }
 
 val verifyM3NativeLibraries = tasks.register("verifyM3NativeLibraries") {
@@ -136,6 +217,7 @@ tasks.named("preBuild").configure {
 }
 
 dependencies {
+    if (m160Aar != null) add("m160VoiceImplementation", files(m160Aar))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)

@@ -100,6 +100,13 @@ internal class JniSessionEngine : SessionEngine {
         )
     }
 
+    fun inspectSession(snapshot: NativeSessionSnapshot): String {
+        validateSnapshot(snapshot, MAX_SESSION_SNAPSHOT_BYTES)
+        return NativeSessionCodec.decodeSessionId(
+            nativeCall { NativeSessionBridge.inspectSession(snapshot.ciphertext, snapshot.pickleKey) },
+        )
+    }
+
     override fun markAccountKeysPublished(snapshot: NativeSessionSnapshot): NativeSessionSnapshot {
         validateSnapshot(snapshot, MAX_ACCOUNT_SNAPSHOT_BYTES)
         return NativeSessionCodec.decodeSnapshot(
@@ -272,6 +279,8 @@ internal object NativeSessionBridge {
 
     external fun inspectAccount(accountCiphertext: ByteArray, accountPickleKey: ByteArray): ByteArray
 
+    external fun inspectSession(sessionCiphertext: ByteArray, sessionPickleKey: ByteArray): ByteArray
+
     external fun markAccountKeysPublished(
         accountCiphertext: ByteArray,
         accountPickleKey: ByteArray,
@@ -337,6 +346,10 @@ internal object NativeSessionCodec {
 
     fun decodePublicAccount(encoded: ByteArray): NativeAccountPublicState = decode(encoded) {
         readPublicAccount()
+    }
+
+    fun decodeSessionId(encoded: ByteArray): String = decode(encoded) {
+        readUtf8(MAX_SESSION_ID_BYTES)
     }
 
     fun decodeSnapshot(encoded: ByteArray, maximumCiphertextBytes: Int): NativeSessionSnapshot {

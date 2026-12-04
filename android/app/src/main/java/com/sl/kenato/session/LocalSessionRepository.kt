@@ -994,11 +994,12 @@ internal class LocalSessionRepository(
             val applicationContext = context.applicationContext
             val storageDirectory = applicationContext.noBackupFilesDir.canonicalFile
             return applicationOwners.getOrCreate(storageDirectory.path) {
-                LocalSessionRepository(
-                    engine = JniSessionEngine(),
-                    keyBackend = AndroidSessionPickleKeyBackend(),
-                    stateStore = AtomicFileSessionStateStore(applicationContext),
-                )
+                M5SessionStorage.forCandidate(applicationContext)?.repository()
+                    ?: LocalSessionRepository(
+                        engine = JniSessionEngine(),
+                        keyBackend = AndroidSessionPickleKeyBackend(),
+                        stateStore = AtomicFileSessionStateStore(applicationContext),
+                    )
             }
         }
     }
