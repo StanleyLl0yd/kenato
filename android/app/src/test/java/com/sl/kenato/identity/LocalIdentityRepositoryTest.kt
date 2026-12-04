@@ -93,6 +93,35 @@ class LocalIdentityRepositoryTest {
     }
 
     @Test
+    fun uncertainRotationCannotAuthorizeFurtherIdentityOperations() {
+        val backend = TestIdentityKeyBackend()
+        val store = InMemoryIdentityStateStore()
+        val repository = repository(backend, store)
+        val before = repository.loadOrCreate()
+        val durableBefore = requireNotNull(store.read())
+        store.failWrites = true
+        store.mutateBeforeFailedWrite = true
+
+        assertThrows(IdentityPersistenceException::class.java) {
+            repository.rotateSignedPreKey()
+        }
+        assertFalse(durableBefore.contentEquals(requireNotNull(store.read())))
+        store.failWrites = false
+        assertThrows(IdentityPersistenceException::class.java) { repository.current() }
+        assertThrows(IdentityPersistenceException::class.java) { repository.loadOrCreate() }
+        assertThrows(IdentityPersistenceException::class.java) {
+            repository.signIdentityProtocolPayload(byteArrayOf(1))
+        }
+        assertThrows(IdentityPersistenceException::class.java) {
+            repository.resetLocalIdentityForRecovery()
+        }
+
+        // A fresh owner models process restart with the last durable state.
+        store.value = durableBefore
+        assertEquals(before, this.repository(backend, store).loadOrCreate())
+    }
+
+    @Test
     fun signedPreKeyRotationRetainsOnlyOnePreviousKey() {
         val backend = TestIdentityKeyBackend()
         val store = InMemoryIdentityStateStore()
@@ -251,11 +280,13 @@ private class InMemoryIdentityStateStore(
     var failClears: Boolean = false,
 ) : IdentityStateStore {
     var value: ByteArray? = null
+    var mutateBeforeFailedWrite = false
 
     override fun read(): ByteArray? = value?.copyOf()
 
     override fun write(value: ByteArray): Boolean {
         if (failWrites) {
+            if (mutateBeforeFailedWrite) this.value = value.copyOf()
             return false
         }
         this.value = value.copyOf()
