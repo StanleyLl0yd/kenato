@@ -64,9 +64,9 @@ A failed or replayed proof cannot replace or disconnect the current authenticate
 
 For an online recipient, the server prefers direct opaque delivery. The pending direct operation waits up to 5 seconds for a matching ACK from the authenticated recipient connection. A matching direct ACK lets the sender receive `SendAccepted` without durable mailbox storage. Timeout, disconnect or bounded outbound backpressure falls back to #51 mailbox custody when possible. `SendAccepted` never states which path occurred.
 
-If ACK and fallback race, the transport checks ACK state after the durable store attempt and performs an idempotent authenticated mailbox delete so a just-committed fallback row is not intentionally stranded by an ACK that won the race. Retained reconnect deliveries remain in the mailbox until authenticated ACK; writing them to a socket never deletes them.
+If ACK and fallback race, the transport checks ACK state after the durable store attempt and performs an idempotent authenticated mailbox delete so a just-committed fallback row is not intentionally stranded by an ACK that won the race. Retained reconnect deliveries remain in the mailbox until authenticated ACK or expiry; writing them to a socket never deletes them. Per-connection delivery tracking is capped at 500 entries, suppresses repeated enqueue while an entry is live, and removes expired entries on the next mailbox drain even if the recipient never acknowledges them.
 
-Upgraded WebSocket handlers, writers, mailbox drains, send workers and direct pending operations are explicitly bounded and participate in M4 shutdown. Both signal-driven shutdown and an unexpected HTTP `ListenAndServe` return enter the same ordered lifecycle: WSS shutdown/wait first, HTTP shutdown second, and deferred SQLite closes afterward.
+Upgraded WebSocket handlers, writers, mailbox drains, send workers and direct pending operations are explicitly bounded and participate in M4 shutdown. Both signal-driven shutdown and an unexpected HTTP `ListenAndServe` return enter the same ordered lifecycle: WSS shutdown/wait first, HTTP shutdown second, and deferred SQLite closes afterward. Unexpected listener errors or failed graceful shutdown return a nonzero process status after cleanup so the service supervisor can apply its restart policy.
 
 ## Resource bounds
 
