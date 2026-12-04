@@ -1,5 +1,18 @@
 package com.sl.kenato.call
 
+import android.os.Handler
+
+/** Implemented only by the candidate Application, never the M4 package. */
+internal interface ForegroundVoiceMediaProvider {
+    fun createVoiceMedia(
+        owner: Handler,
+        ownerLock: Any,
+        authorized: (VoiceCallKey) -> Boolean,
+        localDescription: (VoiceCallKey, VoiceSignalKind, ByteArray) -> Unit,
+        mediaStatus: (VoiceCallKey, VoiceMediaStatus) -> Unit,
+    ): ForegroundVoiceMedia
+}
+
 internal enum class VoiceMediaStatus { CONNECTED, FAILED }
 
 /** Owned by the serialized, foreground call runtime, never by Compose. */
