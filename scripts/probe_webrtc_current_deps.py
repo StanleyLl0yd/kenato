@@ -99,7 +99,8 @@ def fetch(root, revision, path):
         raise ValueError("Unpinned revision")
     if root == WEBRTC:
         permitted = {"DEPS", GENERATOR, *(p for paths in WEBRTC_LICENSE_FILES.values() for p in paths)}
-        if revision not in prior.CANDIDATES.values() or path not in permitted:
+        if not ((revision in prior.CANDIDATES.values() and path in permitted) or
+                (revision == prior.CANDIDATES["M160"] and path in G722_GRAPH_PATHS)):
             raise ValueError("Unreviewed WebRTC request")
     elif not ((root == LIBYUV and path in YUV_FILES) or
               (root == CHROMIUM_THIRD_PARTY and path in {
@@ -592,20 +593,58 @@ def collect_rust_licenses(fetcher=fetch):
             "license_clearance": False, "vendor_approved": False}
 
 
+G722_GRAPH_PATHS = (
+    "BUILD.gn", "webrtc.gni", "api/audio_codecs/BUILD.gn",
+    "api/audio_codecs/builtin_audio_encoder_factory.cc",
+    "api/audio_codecs/builtin_audio_decoder_factory.cc",
+    "api/audio_codecs/g722/BUILD.gn", "modules/audio_coding/BUILD.gn",
+    "modules/third_party/g722/BUILD.gn", "modules/third_party/g722/README.chromium",
+    "sdk/android/BUILD.gn", "media/BUILD.gn", "pc/BUILD.gn",
+)
+
+
+def collect_g722_graph(fetcher=fetch):
+    revision = prior.CANDIDATES["M160"]
+    sources, errors = {}, {}
+    def retrieve(path):
+        data = fetcher(WEBRTC, revision, path)
+        if not isinstance(data, bytes) or not data or len(data) > LIMIT:
+            raise ValueError("Invalid source size or type")
+        return {"bytes": len(data), "sha256": sha(data),
+                "source": data.decode("utf-8", "strict")}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+        pending = {executor.submit(retrieve, path): path for path in G722_GRAPH_PATHS}
+        for future in concurrent.futures.as_completed(pending):
+            path = pending[future]
+            try:
+                sources[path] = future.result()
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+                errors[path] = type(error).__name__
+    return {"source_revision": revision, "sources": sources,
+            "retrieval_errors": errors, "all_requested_sources_retrieved": not errors,
+            "gn_graph_evaluated": False, "actual_link_closure_verified": False,
+            "g722_removal_verified": False, "license_clearance": False,
+            "vendor_approved": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scope", choices=("deps", "manual-notice", "license-roots", "rust-license"), required=True)
+    parser.add_argument("--scope", choices=("deps", "manual-notice", "license-roots", "rust-license", "g722-graph"), required=True)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
         collectors = {"deps": collect_deps, "manual-notice": manual_notice,
                       "license-roots": collect_license_roots,
-                      "rust-license": collect_rust_licenses}
+                      "rust-license": collect_rust_licenses, "g722-graph": collect_g722_graph}
         report = collectors[args.scope]()
     except (ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
         report = {"retrieval_errors": {args.scope: str(error)[:160]}, "vendor_approved": False}
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps(report, sort_keys=True))
+    if args.scope == "g722-graph":
+        print(json.dumps({key: value for key, value in report.items() if key != "sources"}, sort_keys=True))
+    else:
+        print(json.dumps(report, sort_keys=True))
     return int(bool(report.get("retrieval_errors")))
 
 

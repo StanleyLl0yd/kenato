@@ -2,6 +2,7 @@
 import io
 from pathlib import Path
 import tarfile
+import subprocess
 import tempfile
 import unittest
 
@@ -172,6 +173,46 @@ class DepsTests(unittest.TestCase):
         files["include/libyuv/version.h"] = b"unknown"
         with self.assertRaises(ValueError):
             probe.inspect_yuv(files)
+
+
+    def test_g722_graph_pinned_source_inventory(self):
+        def fake(root, revision, path):
+            self.assertEqual(root, probe.WEBRTC)
+            self.assertEqual(revision, probe.prior.CANDIDATES["M160"])
+            return path.encode()
+        report = probe.collect_g722_graph(fake)
+        self.assertEqual(set(report["sources"]), set(probe.G722_GRAPH_PATHS))
+        self.assertTrue(report["all_requested_sources_retrieved"])
+        self.assertFalse(report["retrieval_errors"])
+        for path, row in report["sources"].items():
+            self.assertEqual(row["sha256"], probe.sha(path.encode()))
+            self.assertEqual(row["bytes"], len(path.encode()))
+            self.assertEqual(row["source"], path)
+        for key in ("gn_graph_evaluated", "actual_link_closure_verified",
+                    "g722_removal_verified", "license_clearance", "vendor_approved"):
+            self.assertFalse(report[key])
+
+    def test_g722_graph_partial_failure_is_not_clearance(self):
+        def fake(root, revision, path):
+            if path == probe.G722_GRAPH_PATHS[0]:
+                raise subprocess.TimeoutExpired("curl", 1)
+            if path == probe.G722_GRAPH_PATHS[1]:
+                return b"\xff"
+            if path == probe.G722_GRAPH_PATHS[2]:
+                return b""
+            return b"source"
+        report = probe.collect_g722_graph(fake)
+        self.assertFalse(report["all_requested_sources_retrieved"])
+        self.assertEqual(set(report["retrieval_errors"]), set(probe.G722_GRAPH_PATHS[:3]))
+        self.assertEqual(len(report["sources"]), len(probe.G722_GRAPH_PATHS) - 3)
+        self.assertFalse(report["vendor_approved"])
+
+    def test_g722_graph_fetch_allowlist_is_m160_only(self):
+        for revision, path in ((probe.prior.CANDIDATES["M159"], "BUILD.gn"),
+                               (probe.prior.CANDIDATES["M160"], "../BUILD.gn"),
+                               ("a" * 40, "BUILD.gn")):
+            with self.assertRaises(ValueError):
+                probe.fetch(probe.WEBRTC, revision, path)
 
 
 if __name__ == "__main__":
