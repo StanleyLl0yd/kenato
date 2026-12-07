@@ -322,6 +322,7 @@ internal object NativeSessionBridge {
     ): ByteArray
 }
 
+// Decoders consume the JNI response array; successful results own independent copies.
 internal object NativeSessionCodec {
     private const val BRIDGE_VERSION = 1L
     private const val PICKLE_KEY_BYTES = 32
@@ -352,11 +353,11 @@ internal object NativeSessionCodec {
         readUtf8(MAX_SESSION_ID_BYTES)
     }
 
-    fun decodeSnapshot(encoded: ByteArray, maximumCiphertextBytes: Int): NativeSessionSnapshot {
+    fun decodeSnapshot(encoded: ByteArray, maximumCiphertextBytes: Int): NativeSessionSnapshot = decode(encoded) {
         if (maximumCiphertextBytes !in 1..MAX_ACCOUNT_SNAPSHOT_BYTES) {
             throw NativeSessionException("Native snapshot decode bound is invalid")
         }
-        return decode(encoded) { readSnapshot(maximumCiphertextBytes) }
+        readSnapshot(maximumCiphertextBytes)
     }
 
     fun decodeOutbound(encoded: ByteArray): NativeOutboundSessionResult = decode(encoded) {
@@ -372,7 +373,7 @@ internal object NativeSessionCodec {
             accountSnapshot = readSnapshot(MAX_ACCOUNT_SNAPSHOT_BYTES),
             sessionSnapshot = readSnapshot(MAX_SESSION_SNAPSHOT_BYTES),
             sessionId = readUtf8(MAX_SESSION_ID_BYTES),
-            plaintext = readSized(MAX_PLAINTEXT_BYTES, allowEmpty = true),
+            plaintext = readSized(MAX_PLAINTEXT_BYTES, allowEmpty = true, sensitive = true),
         )
     }
 
@@ -386,15 +387,15 @@ internal object NativeSessionCodec {
     fun decodeDecrypt(encoded: ByteArray): NativeDecryptResult = decode(encoded) {
         NativeDecryptResult(
             snapshot = readSnapshot(MAX_SESSION_SNAPSHOT_BYTES),
-            plaintext = readSized(MAX_PLAINTEXT_BYTES, allowEmpty = true),
+            plaintext = readSized(MAX_PLAINTEXT_BYTES, allowEmpty = true, sensitive = true),
         )
     }
 
     private fun <T> decode(encoded: ByteArray, block: Reader.() -> T): T {
-        if (encoded.isEmpty() || encoded.size > MAX_RESPONSE_BYTES) {
-            throw NativeSessionException("Native session response size is invalid")
-        }
         try {
+            if (encoded.isEmpty() || encoded.size > MAX_RESPONSE_BYTES) {
+                throw NativeSessionException("Native session response size is invalid")
+            }
             Reader(encoded).use { reader ->
                 if (reader.readU32() != BRIDGE_VERSION) {
                     throw NativeSessionException("Native session bridge version is unsupported")
@@ -403,17 +404,29 @@ internal object NativeSessionCodec {
                 if (reader.available() != 0) {
                     throw NativeSessionException("Native session response contains trailing data")
                 }
+                reader.releaseSensitive()
                 return result
             }
         } catch (error: NativeSessionException) {
             throw error
         } catch (error: Exception) {
             throw NativeSessionException("Native session response is corrupt", error)
+        } finally {
+            encoded.zeroize()
         }
     }
 
     private class Reader(data: ByteArray) : AutoCloseable {
         private val input = DataInputStream(ByteArrayInputStream(data))
+        private val pendingSensitive = mutableListOf<ByteArray>()
+
+        private fun readSensitiveBytes(size: Int): ByteArray =
+            ByteArray(size).also {
+                pendingSensitive.add(it)
+                input.readFully(it)
+            }
+
+        fun releaseSensitive() = pendingSensitive.clear()
 
         fun available(): Int = input.available()
 
@@ -422,7 +435,7 @@ internal object NativeSessionCodec {
         fun readSnapshot(maximumCiphertextBytes: Int): NativeSessionSnapshot =
             NativeSessionSnapshot(
                 ciphertext = readSized(maximumCiphertextBytes, allowEmpty = false),
-                pickleKey = ByteArray(PICKLE_KEY_BYTES).also(input::readFully),
+                pickleKey = readSensitiveBytes(PICKLE_KEY_BYTES),
             )
 
         fun readPublicAccount(): NativeAccountPublicState {
@@ -471,12 +484,12 @@ internal object NativeSessionCodec {
             return decoded
         }
 
-        fun readSized(maximum: Int, allowEmpty: Boolean): ByteArray {
+        fun readSized(maximum: Int, allowEmpty: Boolean, sensitive: Boolean = false): ByteArray {
             val length = readU32()
             if (length > maximum.toLong() || (!allowEmpty && length == 0L) || length > available().toLong()) {
                 throw NativeSessionException("Native session response field size is invalid")
             }
-            return ByteArray(length.toInt()).also(input::readFully)
+            return if (sensitive) readSensitiveBytes(length.toInt()) else ByteArray(length.toInt()).also(input::readFully)
         }
 
         private fun readBoundedCount(maximum: Int, name: String): Int {
@@ -487,7 +500,11 @@ internal object NativeSessionCodec {
             return count.toInt()
         }
 
-        override fun close() = input.close()
+        override fun close() {
+            pendingSensitive.forEach { it.zeroize() }
+            pendingSensitive.clear()
+            input.close()
+        }
     }
 }
 

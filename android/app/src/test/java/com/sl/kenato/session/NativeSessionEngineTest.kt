@@ -24,6 +24,7 @@ class NativeSessionEngineTest {
 
         val decoded = NativeSessionCodec.decodeAccountMutation(encoded)
 
+        assertArrayEquals(ByteArray(encoded.size), encoded)
         assertArrayEquals("account-pickle".toByteArray(), decoded.snapshot.ciphertext)
         assertArrayEquals(bytes(0x10, 32), decoded.snapshot.pickleKey)
         assertArrayEquals(bytes(0x21, 32), decoded.publicState.olmEd25519IdentityKey)
@@ -37,7 +38,7 @@ class NativeSessionEngineTest {
     @Test
     fun inspectedSessionIdRequiresExactVersionedBoundedResponse() {
         val valid = message { u32(1); sized("session-id".toByteArray()) }
-        assertEquals("session-id", NativeSessionCodec.decodeSessionId(valid))
+        assertEquals("session-id", NativeSessionCodec.decodeSessionId(valid.copyOf()))
         for (invalid in listOf(
             valid + byteArrayOf(0),
             message { u32(2); sized("session-id".toByteArray()) },
@@ -147,6 +148,51 @@ class NativeSessionEngineTest {
 
         assertEquals(0, decoded.plaintext.size)
         assertArrayEquals("session-pickle".toByteArray(), decoded.snapshot.ciphertext)
+    }
+
+    @Test
+    fun decryptResponseTransfersIndependentResultAndConsumesInput() {
+        val plaintext = byteArrayOf(1, 2, 3)
+        val encoded = message {
+            u32(1)
+            sized("session-pickle".toByteArray())
+            bytes(0x55, 32)
+            sized(plaintext)
+        }
+
+        val decoded = NativeSessionCodec.decodeDecrypt(encoded)
+
+        assertArrayEquals(ByteArray(encoded.size), encoded)
+        assertArrayEquals(bytes(0x55, 32), decoded.snapshot.pickleKey)
+        assertArrayEquals(plaintext, decoded.plaintext)
+    }
+
+    @Test
+    fun invalidResponsesAreConsumedOnEveryExit() {
+        val valid = message {
+            u32(1)
+            sized("session-pickle".toByteArray())
+            bytes(0x55, 32)
+            sized(byteArrayOf(1, 2, 3))
+        }
+        val invalidResponses = listOf(
+            valid + byteArrayOf(0x7f),
+            valid.copyOf(12),
+            valid.copyOf(valid.size - 1),
+            ByteArray(1024 * 1024 + 1) { 0x55 },
+        )
+        for (encoded in invalidResponses) {
+            assertThrows(NativeSessionException::class.java) {
+                NativeSessionCodec.decodeDecrypt(encoded)
+            }
+            assertArrayEquals(ByteArray(encoded.size), encoded)
+        }
+
+        val invalidBound = valid.copyOf()
+        assertThrows(NativeSessionException::class.java) {
+            NativeSessionCodec.decodeSnapshot(invalidBound, 0)
+        }
+        assertArrayEquals(ByteArray(invalidBound.size), invalidBound)
     }
 
     private fun message(block: DataOutputStream.() -> Unit): ByteArray =
