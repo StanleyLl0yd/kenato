@@ -91,6 +91,7 @@ jobs:
           test "$(cargo ndk --version)" = "cargo-ndk 4.1.2"
 
       - name: Initialize CodeQL
+        id: codeql-init
         uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
         with:
           languages: ${{ matrix.language }}
@@ -128,4 +129,12 @@ jobs:
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61
 
       - name: Analyze
+        id: codeql-analyze
         uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
+
+      - name: Report tracked-file CodeQL extraction evidence
+        env:
+          CODEQL_MATRIX_LANGUAGE: ${{ matrix.language }}
+          CODEQL_CLI: ${{ steps.codeql-init.outputs.codeql-path }}
+          CODEQL_DATABASES: ${{ steps.codeql-analyze.outputs.db-locations }}
+        run: python3 scripts/report_codeql_extraction.py
