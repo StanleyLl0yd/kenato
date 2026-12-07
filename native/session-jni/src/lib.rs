@@ -234,7 +234,10 @@ fn write_string(output: &mut SecretBytes, value: &str) -> Result<(), BridgeError
     write_bytes(output, value.as_bytes())
 }
 
-fn write_snapshot(output: &mut SecretBytes, snapshot: EncryptedSnapshot) -> Result<(), BridgeError> {
+fn write_snapshot(
+    output: &mut SecretBytes,
+    snapshot: EncryptedSnapshot,
+) -> Result<(), BridgeError> {
     let (ciphertext, pickle_key) = snapshot.into_parts();
     write_bytes(output, ciphertext.as_bytes())?;
     output.append(&pickle_key[..])
