@@ -1,5 +1,6 @@
 package com.sl.kenato.messaging
 
+import com.sl.kenato.call.VoiceSemanticEventStateCodec
 import com.sl.kenato.diagnostics.M45DiagnosticEvent
 import com.sl.kenato.identity.LocalIdentityRepository
 import java.io.IOException
@@ -452,6 +453,8 @@ internal class MessagingWssCoordinator(
         if (!envelope.recipientIdentityId.contentEquals(owner)) {
             throw MessagingWssException("M4 delivery recipient does not match authenticated identity")
         }
+        val key = MessageKey(envelope.senderIdentityId, envelope.messageId)
+        if (!admitAckCorrelation(socket, key)) return
         val outcome = inbound.handleWithAckExpiry(envelope, receivedAt) ?: return
         val ack = outcome.ack
         if (
@@ -460,6 +463,7 @@ internal class MessagingWssCoordinator(
         ) {
             throw MessagingWssException("M4 delivery handler returned a mismatched ACK")
         }
+        if (!admitAckCorrelation(socket, key)) return
         val voiceExpiry = outcome.voiceExpiresAtEpochSeconds
         if (voiceExpiry != null) {
             if (voiceExpiry != envelope.expiresAtEpochSeconds) {
@@ -473,14 +477,14 @@ internal class MessagingWssCoordinator(
                 throw MessagingWssException("M5 inbound ACK clock regressed before socket dispatch")
             }
             if (dispatchTime >= voiceExpiry) return
-            recoveredAcksSentThisConnection.add(MessageKey(ack.senderIdentityId, ack.messageId))
+            recoveredAcksSentThisConnection.add(key)
             if (!socket.sendBinary(encoded)) {
                 throw MessagingWssRetryException("Unable to enqueue M5 WebSocket ACK")
             }
             return
         }
         // Preserve M4 text ACK and duplicate delivery behavior without a voice TTL policy.
-        recoveredAcksSentThisConnection.add(MessageKey(ack.senderIdentityId, ack.messageId))
+        recoveredAcksSentThisConnection.add(key)
         sendFrame(socket, MessagingClientFrame(ack = ack))
     }
 
@@ -526,6 +530,9 @@ internal class MessagingWssCoordinator(
         if (socket !== activeSocket || state != MessagingWssState.AUTHENTICATED) return
         val owner = requireAuthenticatedIdentity()
         val plan = recovery.recover(owner)
+        if (plan.inboundAcks.size > MAX_RECOVERABLE_ACKS) {
+            throw MessagingWssException("M4/M5 recovered ACK count exceeds the transport bound")
+        }
         val sendable = ArrayList<Triple<MessageKey, MessagingRecoveredSend, Long>>()
         var activeStagedSends = 0
         plan.outboundSends.forEach { recovered ->
@@ -622,6 +629,7 @@ internal class MessagingWssCoordinator(
                     }
                     if (dispatchTime >= expiry) return@forEach
                 }
+                if (!admitAckCorrelation(socket, key)) return
                 if (recoveredAcksSentThisConnection.add(key) && !socket.sendBinary(encoded)) {
                     throw MessagingWssRetryException("Unable to enqueue M4 WebSocket frame")
                 }
@@ -630,6 +638,20 @@ internal class MessagingWssCoordinator(
         if (activeStagedSends == 0) {
             durableRetryAttempts = 0
         }
+    }
+
+    /**
+     * Keep correlation for every admitted ACK on this socket. A fresh authenticated
+     * connection reconstructs current durable work instead of evicting old keys.
+     * Live delivery calls this before handing an unknown key to the inbound owner.
+     */
+    private fun admitAckCorrelation(socket: MessagingSocket, key: MessageKey): Boolean {
+        if (socket !== activeSocket || state != MessagingWssState.AUTHENTICATED) return false
+        if (key in recoveredAcksSentThisConnection ||
+            recoveredAcksSentThisConnection.size < MAX_ACK_CORRELATION_KEYS
+        ) return true
+        if (hasDurableWorkInFlight()) retryDurableWork(socket) else retryConnection(socket)
+        return false
     }
 
     private fun decodeExactRecoveredEnvelope(
@@ -912,6 +934,10 @@ internal class MessagingWssCoordinator(
 
     companion object {
         const val MAX_QUEUED_STAGED_SENDS = 32
+        const val MAX_RECOVERABLE_ACKS =
+            ConversationHistoryStateCodec.MAX_MESSAGES + VoiceSemanticEventStateCodec.MAX_RECORDS
+        // Leave room for a full replacement of the largest valid recovery plan.
+        const val MAX_ACK_CORRELATION_KEYS = 2 * MAX_RECOVERABLE_ACKS
         const val MAX_RECONNECT_ATTEMPTS = 8
         const val MAX_DURABLE_RETRY_ATTEMPTS = 8
         const val MAX_ACK_RETRY_ATTEMPTS = 8
