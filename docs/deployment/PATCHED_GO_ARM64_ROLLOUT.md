@@ -1,6 +1,8 @@
 # Go 1.27.4 Linux ARM64 backend rebuild and guarded rollout
 
-Status: **verified artifact / operator preparation only** for #91. Go 1.27.4 fixes GO-2026-6859/CVE-2026-97054; the former Go 1.27.3 artifact is retired and must never be deployed. The replacement below was independently downloaded and verified. It is not a release, host acceptance or permission to deploy. Require successful exact-source CI/security, review of these pins, an explicitly authorized maintenance window, and independent live HTTPS/WSS and rollback checks. No new server, TURN, M6 or backend feature change.
+Status: **HISTORICAL ARTIFACT EVIDENCE — ROLLOUT BLOCKED** for #91. Go 1.27.4 fixes GO-2026-6859/CVE-2026-97054; the former Go 1.27.3 artifact is retired and must never be deployed. The replacement below was independently downloaded and verified. It is not a release, host acceptance or permission to deploy. Require successful exact-source CI/security, review of these pins, an explicitly authorized maintenance window, and independent live HTTPS/WSS and rollback checks. No new server, TURN, M6 or backend feature change.
+
+**Do not deploy artifact 15841313732 or invoke either pinned deployment helper with Apply.** This artifact predates subsequent reviewed server changes. The identifiers, hashes and commands below are retained only as historical verification evidence; they are not current operator instructions. A new artifact from the exact reviewed main revision, independent ZIP/ELF/provenance checks, and reviewed updates to both helpers, their tests and this document are required before #91 rollout can proceed.
 
 ## Produce and verify a reviewed-source binary
 
@@ -51,7 +53,7 @@ The manifest, ZIP member CRCs and source provenance were also checked.
 The artifact includes modernc.org/sqlite 1.63.0, modernc.org/libc 1.80.1 and golang.org/x/sys 0.49.0. It supersedes the earlier Go 1.27.4 artifact from 7b08a860; do not deploy the superseded binary. Before rollout, preserve a consistent private SQLite backup (including WAL state as applicable) and verify backward compatibility of the database with the retained binary; executable rollback alone is not database rollback.
 This is **artifact acceptance**, not OCI host acceptance or deployment.
 
-**Do not use the retired Go 1.27.3 ZIP or any unreviewed replacement. The commands below are for the verified Go 1.27.4 artifact only, after separate operator authorization.**
+**Do not execute the historical rollout commands below.** Neither the retired Go 1.27.3 ZIP nor the superseded Go 1.27.4 artifact pinned here is eligible for deployment.
 
 (operator preparation; not deployed)
 
