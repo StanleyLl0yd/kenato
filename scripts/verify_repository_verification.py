@@ -149,6 +149,22 @@ for fragment in (
     if fragment not in codeql:
         errors.append(f"codeql.yml: Java/Kotlin extraction is missing {fragment!r}")
 
+# The manual Java/Kotlin extraction must compile candidate-only sources as well
+# as the default application. These markers are a tripwire, not proof of extraction.
+for source_set, fragments in (
+    ("m5StorageProbe", ("-PkenatoM5StorageProbe=true", ":android:app:assembleM5StorageProbe")),
+    ("m160Voice", (
+        "-PkenatoM160Aar=", ":android:app:assembleM160Voice",
+        "m160.8195.0.0/libwebrtc.aar", "14972622",
+        "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5",
+        "sha256sum -c -",
+    )),
+):
+    if (Path("android/app/src") / source_set).is_dir():
+        for fragment in fragments:
+            if fragment not in codeql:
+                errors.append(f"codeql.yml: {source_set} extraction is missing {fragment!r}")
+
 jni_bridge = read("native/session-jni/src/lib.rs")
 if jni_bridge:
     if "impl Drop for SecretBytes" not in jni_bridge or "self.0.zeroize();" not in jni_bridge:

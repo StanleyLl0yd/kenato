@@ -107,6 +107,22 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android_native.sh
           ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks :android:app:assembleDebug
 
+      - name: Extract isolated M5 Android variants for CodeQL
+        if: matrix.language == 'java-kotlin'
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks \
+            -PkenatoM5StorageProbe=true :android:app:assembleM5StorageProbe
+          aar="$RUNNER_TEMP/kenato-codeql-m160.aar"
+          trap 'rm -f "$aar"' EXIT
+          curl --fail --show-error --silent --location --retry 2 --max-time 180 \
+            https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m160.8195.0.0/libwebrtc.aar \
+            --output "$aar"
+          test "$(wc -c < "$aar")" -eq 14972622
+          echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
+          ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks \
+            "-PkenatoM160Aar=$aar" :android:app:assembleM160Voice
+
       - name: Guard Java17 classfiles before CodeQL analysis
         if: matrix.language == 'java-kotlin'
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61
