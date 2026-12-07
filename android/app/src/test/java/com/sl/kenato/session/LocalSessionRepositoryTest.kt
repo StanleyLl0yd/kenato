@@ -263,6 +263,43 @@ class LocalSessionRepositoryTest {
     }
 
     @Test
+    fun inboundResultIsReleasedIfWrappingOrPersistenceFails() {
+        for (wrapsBeforeFailure in listOf(0, 1, null)) {
+            val fixture = Fixture()
+            val owner = bytes(0x11, 32)
+            fixture.repository.loadOrCreateAccount(owner)
+            fixture.engine.inboundPlaintext = "expected-control".toByteArray()
+            val writesBefore = fixture.store.writeCount
+            fixture.keys.wrapsUntilFailure = wrapsBeforeFailure
+            fixture.store.failWrites = wrapsBeforeFailure == null
+
+            assertThrows(SessionStateException::class.java) {
+                fixture.repository.createInboundSession(
+                    ownerIdentityId = owner,
+                    localContactId = bytes(0x20, 16),
+                    peerIdentityId = bytes(0x30, 32),
+                    peerAccountGeneration = 4,
+                    peerOlmEd25519IdentityKey = bytes(0x40, 32),
+                    peerOlmCurve25519IdentityKey = bytes(0x41, 32),
+                    consumedOneTimeKeyId = 1,
+                    expectedInitialPlaintext = "expected-control".toByteArray(),
+                    messageType = 0,
+                    olmMessage = "pre-key".toByteArray(),
+                )
+            }
+
+            val result = requireNotNull(fixture.engine.lastInboundResult)
+            assertArrayEquals(ByteArray(32), result.accountSnapshot.pickleKey)
+            assertArrayEquals(ByteArray(32), result.sessionSnapshot.pickleKey)
+            assertArrayEquals(ByteArray(result.plaintext.size), result.plaintext)
+            assertEquals(writesBefore, fixture.store.writeCount)
+            val state = fixture.newRepository().currentState(owner)!!
+            assertEquals(2, state.account.oneTimeKeys.size)
+            assertTrue(state.sessions.isEmpty())
+        }
+    }
+
+    @Test
     fun encryptAndDecryptAdvanceStateBeforeReturningApplicationData() {
         val fixture = Fixture()
         val owner = bytes(0x11, 32)
@@ -289,6 +326,7 @@ class LocalSessionRepositoryTest {
         fixture.engine.decryptPlaintext = "hello".toByteArray()
         val decrypted = fixture.repository.decrypt(owner, contact, 1, "ciphertext".toByteArray())
         assertArrayEquals("hello".toByteArray(), decrypted)
+        assertArrayEquals(ByteArray(5), requireNotNull(fixture.engine.lastDecryptResult).plaintext)
 
         fixture.store.failWrites = true
         assertThrows(SessionStateException::class.java) {
@@ -297,6 +335,18 @@ class LocalSessionRepositoryTest {
         assertThrows(SessionStateException::class.java) {
             fixture.repository.decrypt(owner, contact, 1, "blocked".toByteArray())
         }
+        val failedPersistResult = requireNotNull(fixture.engine.lastDecryptResult)
+        assertArrayEquals(ByteArray(32), failedPersistResult.snapshot.pickleKey)
+        assertArrayEquals(ByteArray(5), failedPersistResult.plaintext)
+
+        fixture.store.failWrites = false
+        fixture.keys.wrapsUntilFailure = 0
+        assertThrows(SessionStateException::class.java) {
+            fixture.repository.decrypt(owner, contact, 1, "blocked".toByteArray())
+        }
+        val failedWrapResult = requireNotNull(fixture.engine.lastDecryptResult)
+        assertArrayEquals(ByteArray(32), failedWrapResult.snapshot.pickleKey)
+        assertArrayEquals(ByteArray(5), failedWrapResult.plaintext)
     }
 
     @Test
@@ -368,6 +418,7 @@ class LocalSessionRepositoryTest {
     private class FakeKeyBackend : SessionPickleKeyBackend {
         private var present = false
         private var nextId = 1
+        var wrapsUntilFailure: Int? = null
         private val wrapped = mutableMapOf<String, Pair<ByteArray, ByteArray>>()
 
         override fun hasWrappingKey(): Boolean = present
@@ -378,6 +429,10 @@ class LocalSessionRepositoryTest {
 
         override fun wrap(pickleKey: ByteArray, aad: ByteArray): ByteArray {
             check(present)
+            wrapsUntilFailure?.let {
+                if (it == 0) throw SessionStateException("Injected wrapping failure")
+                wrapsUntilFailure = it - 1
+            }
             val envelope = byteArrayOf((nextId ushr 8).toByte(), nextId.toByte())
             nextId++
             wrapped[key(envelope)] = aad.copyOf() to pickleKey.copyOf()
@@ -411,6 +466,8 @@ class LocalSessionRepositoryTest {
         var inboundPlaintext = "control".toByteArray()
         var decryptPlaintext = "plaintext".toByteArray()
         var outboundCalls = 0
+        var lastInboundResult: NativeInboundSessionResult? = null
+        var lastDecryptResult: NativeDecryptResult? = null
 
         override fun createAccount(): NativeAccountMutation = NativeAccountMutation(
             NativeSessionSnapshot("account-0".toByteArray(), bytes(0x70, 32)),
@@ -463,7 +520,7 @@ class LocalSessionRepositoryTest {
             NativeSessionSnapshot("session-in".toByteArray(), bytes(0x74, 32)),
             "session-in-id",
             inboundPlaintext.copyOf(),
-        )
+        ).also { lastInboundResult = it }
 
         override fun encryptSession(
             session: NativeSessionSnapshot,
@@ -480,7 +537,7 @@ class LocalSessionRepositoryTest {
         ): NativeDecryptResult = NativeDecryptResult(
             NativeSessionSnapshot("session-decrypted".toByteArray(), bytes(0x76, 32)),
             decryptPlaintext.copyOf(),
-        )
+        ).also { lastDecryptResult = it }
     }
 
     companion object {
