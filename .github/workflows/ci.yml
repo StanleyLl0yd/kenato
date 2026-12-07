@@ -81,6 +81,15 @@ jobs:
           cargo +1.96.0 build --locked --release
           git diff --exit-code -- Cargo.lock src/lib.rs
 
+      - name: Report locked Rust dependency license declarations
+        run: |
+          set -euo pipefail
+          for manifest in native/session-engine/Cargo.toml native/session-jni/Cargo.toml; do
+            echo "Manifest: $manifest"
+            cargo +1.96.0 metadata --locked --format-version 1 --manifest-path "$manifest" |
+              python3 scripts/report_dependency_licenses.py rust
+          done
+
       - name: Verify repository security baseline
         run: |
           python3 scripts/verify_security_baseline.py
@@ -140,6 +149,11 @@ jobs:
           :android:app:assembleRelease
           :android:app:bundleRelease
 
+      - name: Report default Android runtime dependency licenses
+        run: |
+          ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
+            -PkenatoLicenseConfiguration=releaseRuntimeClasspath :android:app:kenatoReportRuntimeLicenses
+
       - name: Compile isolated M5 storage lease probe (do not install or publish)
         run: |
           ./gradlew --no-daemon --stacktrace -PkenatoM5StorageProbe=true :android:app:assembleM5StorageProbe
@@ -162,6 +176,9 @@ jobs:
           echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
           ./gradlew --no-daemon --stacktrace "-PkenatoM160Aar=$aar" \
             :android:app:assembleM160Voice :android:app:lintM160Voice
+          ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
+            "-PkenatoM160Aar=$aar" -PkenatoLicenseConfiguration=m160VoiceRuntimeClasspath \
+            :android:app:kenatoReportRuntimeLicenses
           apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
           aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           test -f "$apk"
@@ -213,6 +230,17 @@ jobs:
         run: |
           go mod tidy
           git diff --exit-code -- go.mod go.sum
+
+      - name: Report Go dependency license files and server module closure
+        run: |
+          set -euo pipefail
+          go mod download -json all | python3 ../scripts/report_dependency_licenses.py go
+          for arch in amd64 arm64; do
+            echo "Linux $arch server module closure:"
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go list -deps \
+              -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' ./cmd/kenato-server |
+              sort -u
+          done
 
       - name: Format check
         run: |

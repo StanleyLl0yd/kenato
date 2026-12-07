@@ -145,6 +145,8 @@ for fragment in (
     "--no-build-cache",
     "--rerun-tasks",
     ":android:app:assembleDebug",
+    ":android:app:testDebugUnitTest",
+    "go test -run '^$' -count=1 ./...",
 ):
     if fragment not in codeql:
         errors.append(f"codeql.yml: Java/Kotlin extraction is missing {fragment!r}")

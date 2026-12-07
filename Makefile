@@ -53,6 +53,7 @@ test-security:
 	python3 scripts/verify_ci_supply_chain.py
 	python3 scripts/test_verify_ci_supply_chain.py
 	python3 scripts/test_report_codeql_extraction.py
+	python3 scripts/test_report_dependency_licenses.py
 	python3 scripts/verify_security_baseline.py
 	python3 scripts/verify_repository_verification.py
 	python3 scripts/verify_m4_protocol.py
