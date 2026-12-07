@@ -74,7 +74,10 @@ fn create_legacy(root: &Path) -> Result<(), Box<dyn Error>> {
         outbound.initial_message.message_type,
         &outbound.initial_message.ciphertext,
     )?;
-    assert_eq!(inbound.plaintext.as_slice(), b"kenato-versioned-initial-control");
+    assert_eq!(
+        inbound.plaintext.as_slice(),
+        b"kenato-versioned-initial-control"
+    );
     assert_eq!(outbound.session_id, inbound.session_id);
     let old_reply = encrypt_session(
         inbound.session.ciphertext(),
