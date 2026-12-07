@@ -23,18 +23,16 @@ kenato-server (Go)
   |- M3 public session bootstrap / temporary init state
   |- authenticated WSS routing            [M4 #52]
   |- bounded offline mailbox              [M4 #51]
-  |- temporary TURN credentials           [not implemented; pending decision]
   |
   +-- SQLite contact/session state
   +-- SQLite mailbox state
 
-Planned voice media (not implemented):
-Android <---- WebRTC / ICE ----> Android
-                  |
-                  +---- coturn fallback [requires architecture approval]
+M5 candidate voice media (draft #217, not released):
+Android <---- WebRTC / direct host ICE ----> Android
+No STUN, TURN or new server in M5.
 ```
 
-M0–M4.5 are complete. #50–#54 finished M4 authenticated messaging, bounded mailbox, Android durable delivery and repository-wide verification. #59/M4.5 completed signed `v0.0.4` messaging acceptance on physical Android 10 and Android 13 devices, and #77 completed reviewed TLS/WSS deployment acceptance. M5/#84 Voice Core is active with a client-only deterministic call-state reducer. Authenticated signaling, audio media and NAT traversal are not implemented. TURN infrastructure remains subject to the owner’s no-new-server-component constraint.
+M0–M4.5 are complete. #50–#54 finished M4 authenticated messaging, bounded mailbox, Android durable delivery and repository-wide verification. #59/M4.5 completed signed `v0.0.4` messaging acceptance on physical Android 10 and Android 13 devices, and #77 completed reviewed TLS/WSS deployment acceptance. M5/#84 Voice Core is active. The draft #217 integrates encrypted signaling, foreground call control and the pinned M160 audio driver in an isolated candidate. Compilation is not physical call acceptance. The released v0.0.4 remains messaging-only; independent native/legal review, signed-package activation and physical/release gates remain open. No new server, TURN or STUN is authorized for M5.
 
 ## Client
 
@@ -46,9 +44,9 @@ Android stack in the current architecture:
 - app-private atomic identity/contact/session persistence;
 - Coroutines / Flow where asynchronous application integration requires them;
 - implemented M4 messaging transport/history layers;
-- later WebRTC / Opus media layers.
+- WebRTC / Opus media layers in the isolated M5 integration candidate.
 
-Client architecture keeps UI separate from identity, contact, crypto/session, messaging transport/history, and media state. UI must not own private crypto state or directly manipulate later WebRTC `PeerConnection` objects.
+Client architecture keeps UI separate from identity, contact, crypto/session, messaging transport/history, and media state. UI must not own private crypto state or directly manipulate WebRTC `PeerConnection` objects.
 
 ```text
 UI
@@ -61,9 +59,8 @@ Infrastructure
    |- Identity / contacts
    |- Crypto/session
    |- Messaging transport/history    [M4]
-   |- CallStateReducer                [M5 #84, control only]
-   |- WebRtcTransport                 [later]
-   |- AudioSession                    [later]
+   |- CallStateReducer                [M5 #84 / #217 candidate]
+   |- WebRTC / audio owner            [M5 #217 candidate]
    |- Persistence
 ```
 
@@ -182,25 +179,19 @@ If direct delivery cannot complete under those bounds, the immutable canonical e
 
 Delivery is at-least-once until ACK. Duplicate/reconnect delivery is expected and must be idempotent by authenticated message identity. Exact mailbox retry is idempotent only for the same sender/message id and identical retained routing/envelope bytes; conflicting reuse fails closed. ACK is authorized by the recipient's authenticated connection and may delete only that recipient's exact retained `(sender_identity_id, message_id)` row. Expiry is enforced at `now >= expires_at` even before physical cleanup. If an ACK wins while direct delivery is concurrently falling back to mailbox Store, the fallback path rechecks ACK state after Store and performs an idempotent delete so the just-committed row is not stranded.
 
-The #53 Android client uses a dedicated exact-pinned OkHttp 5.5.0 WebSocket client and derives the single `wss://host[:port]/v1/messaging/ws` endpoint only from an HTTPS service origin. Redirects are disabled. It permits one active socket, binary frames only, a maximum of 32 staged outbound sends, a 15-second authentication timeout and bounded automatic reconnect delays of 1, 2, 4, 8, 16, 30, 30 and 30 seconds. Recovery sends and ACKs come only from durable local state; sender admission sees outbound recovery only, while the WSS lifecycle owns full inbound/outbound restart recovery. A failed socket enqueue reconnects rather than fabricating success or re-encrypting.
+The #53 Android client uses a dedicated exact-pinned OkHttp 5.5.1 WebSocket client and derives the single `wss://host[:port]/v1/messaging/ws` endpoint only from an HTTPS service origin. Redirects are disabled. It permits one active socket, binary frames only, a maximum of 32 staged outbound sends, a 15-second authentication timeout and bounded automatic reconnect delays of 1, 2, 4, 8, 16, 30, 30 and 30 seconds. Recovery sends and ACKs come only from durable local state; sender admission sees outbound recovery only, while the WSS lifecycle owns full inbound/outbound restart recovery. A failed socket enqueue reconnects rather than fabricating success or re-encrypting.
 
 Android conversation history is independently bounded to at most 1,000 messages / 4 MiB per conversation and 4,096 messages / 16 MiB globally. `PENDING_ACCEPTANCE` outbound state is never pruned for age/capacity. Accepted or terminal-expired outbound records are safe-prunable oldest-first; inbound `PENDING_ACK` becomes safe-prunable only once its authenticated expiry has passed.
 
-With #50–#54 complete, M4 Minimal Messaging is closed at the architecture level. #59/M4.5 subsequently completed signed `v0.0.4` physical-device acceptance. M5/#84 has started with client-only call control; messaging security and delivery contracts remain unchanged.
+With #50–#54 complete, M4 Minimal Messaging is closed at the architecture level. #59/M4.5 subsequently completed signed `v0.0.4` physical-device acceptance. M5/#84 now includes the isolated #217 foreground integration candidate; retained M4 behavior must be verified before release.
 
 ## Calling
 
 Voice is audio-only for 1.0.
 
-Planned media stack:
+The M5 candidate uses pinned M160 WebRTC, Opus, DTLS-SRTP and direct, non-trickle host ICE. Complete audio-only offer/answer signaling uses the existing authenticated M3/M4 ciphertext path. Foreground consent, pinned identity/session binding, durable event/ACK ordering and local media teardown remain mandatory. Restrictive NAT/CGNAT may prevent a call. No STUN, TURN, video, background calling or new server is authorized for M5. Any future TURN relay is a separate architecture/privacy decision and must not require plaintext voice content.
 
-- WebRTC;
-- Opus;
-- ICE/STUN;
-- P2P when possible;
-- coturn relay when direct connectivity fails.
-
-TURN is a packet relay, not a media server. It must not require plaintext voice content. M5 currently implements only deterministic client call-state control; no WebRTC, Opus, authenticated call signaling, or connectivity layer is integrated. The proposed coturn fallback would introduce a new server component and must not be deployed without an explicit owner decision.
+See `docs/development/M5_M160_VOICE_INTEGRATION.md` and the M5 physical acceptance protocol for the candidate implementation and open gates. No successful physical call or release is implied.
 
 ## Security invariants
 
@@ -231,6 +222,6 @@ The current non-production development host is an Oracle Cloud Infrastructure Am
 
 The architecture remains provider-neutral: a small Linux VPS/free-tier instance and Raspberry Pi remain valid deployment targets, so backend resource usage should stay modest and dependencies minimal.
 
-M0–M4.5 are complete. M4 tracker #49 covers completed slices #50–#54, including final audit PR #60. #59/M4.5 closed after signed `v0.0.4` physical Android 10/13 acceptance, and reviewed TLS/WSS deployment gate #77 is complete. M5/#84 Voice Core is active at the client call-state stage. Changes to server infrastructure or calling deployment still require separate review.
+M0–M4.5 are complete. M4 tracker #49 covers completed slices #50–#54, including final audit PR #60. #59/M4.5 closed after signed `v0.0.4` physical Android 10/13 acceptance, and reviewed TLS/WSS deployment gate #77 is complete. M5/#84 Voice Core is active at the isolated foreground integration stage (#217). Changes to server infrastructure or calling deployment still require separate review.
 
 Self-hosted federation is explicitly out of scope for 1.0.
