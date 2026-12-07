@@ -153,15 +153,32 @@ jni_bridge = read("native/session-jni/src/lib.rs")
 if jni_bridge:
     if "impl Drop for SecretBytes" not in jni_bridge or "self.0.zeroize();" not in jni_bridge:
         errors.append("session-jni: SecretBytes must zeroize its native backing buffer on drop")
-    if jni_bridge.count("let plaintext = SecretBytes::new(plaintext);") < 2:
-        errors.append("session-jni: inbound/decrypted engine plaintext must enter zeroizing RAII storage before response encoding")
+    native_engine = read("native/session-engine/src/lib.rs")
+    if native_engine.count("pub plaintext: Zeroizing<Vec<u8>>,") != 2:
+        errors.append("session-engine: both plaintext results must retain zeroizing ownership")
+    for fragment in (
+        "let plaintext = Zeroizing::new(result.plaintext);",
+        "let plaintext = Zeroizing::new(",
+        "pickle_key: Zeroizing<[u8; PICKLE_KEY_BYTES]>",
+    ):
+        if fragment not in native_engine:
+            errors.append(f"session-engine: missing native ownership contract {fragment!r}")
+    for fragment in (
+        "Result<SecretBytes, BridgeError>",
+        "let mut copied = Zeroizing::new(vec![0_i8; length]);",
+        "env.get_byte_array_region(value, 0, &mut copied[..])?",
+        "let key = read_secret_bytes(env, value, PICKLE_KEY_BYTES, false)?;",
+        "*self = next;",
+    ):
+        if fragment not in jni_bridge:
+            errors.append(f"session-jni: missing native ownership contract {fragment!r}")
     for java_array in ("initial_plaintext", "plaintext"):
         pattern = (
-            rf"SecretBytes::new\(read_bytes\(\s*env,\s*&{java_array},\s*"
-            rf"MAX_PLAINTEXT_BYTES,\s*true,?\s*\)\?\)"
+            rf"read_secret_bytes\(\s*env,\s*&{java_array},\s*"
+            rf"MAX_PLAINTEXT_BYTES,\s*true,?\s*\)\?"
         )
         if not re.search(pattern, jni_bridge):
-            errors.append(f"session-jni: Java {java_array} copies must be zeroized after native use")
+            errors.append(f"session-jni: Java {java_array} copies must retain zeroizing ownership")
 
 state_store = read("android/app/src/main/java/com/sl/kenato/session/SessionStateStore.kt")
 if state_store:

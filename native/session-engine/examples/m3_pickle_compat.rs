@@ -74,7 +74,7 @@ fn create_legacy(root: &Path) -> Result<(), Box<dyn Error>> {
         outbound.initial_message.message_type,
         &outbound.initial_message.ciphertext,
     )?;
-    assert_eq!(inbound.plaintext, b"kenato-versioned-initial-control");
+    assert_eq!(inbound.plaintext.as_slice(), b"kenato-versioned-initial-control");
     assert_eq!(outbound.session_id, inbound.session_id);
     let old_reply = encrypt_session(
         inbound.session.ciphertext(),
@@ -118,7 +118,7 @@ fn upgrade_with_patched(root: &Path) -> Result<(), Box<dyn Error>> {
     let (alice, key) = load_snapshot(root, "alice-session")?;
     let (old_type, old_message) = load_message(root, "legacy-reply")?;
     let received = decrypt_session(&alice, &key, old_type, &old_message)?;
-    assert_eq!(received.plaintext, b"legacy-to-patched-message");
+    assert_eq!(received.plaintext.as_slice(), b"legacy-to-patched-message");
     // Migration never needs to replay the same ciphertext after committed advancement.
     assert!(
         decrypt_session(
@@ -149,7 +149,7 @@ fn accept_patched_from_legacy(root: &Path) -> Result<(), Box<dyn Error>> {
     let (bob, key) = load_snapshot(root, "bob-session")?;
     let (new_type, new_message) = load_message(root, "patched-reply")?;
     let received = decrypt_session(&bob, &key, new_type, &new_message)?;
-    assert_eq!(received.plaintext, b"patched-to-legacy-message");
+    assert_eq!(received.plaintext.as_slice(), b"patched-to-legacy-message");
     assert!(
         decrypt_session(
             received.session.ciphertext(),
