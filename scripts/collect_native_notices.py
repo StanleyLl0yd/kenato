@@ -33,19 +33,19 @@ SOURCE_NOTICES = {
 
 
 RUST_STD_REVISION = "ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96"
-RUST_LICENSE_BLOBS = {
-    "Apache-2.0.txt": "137069b823873b8bcf42979bcf8e9371052d26a2",
-    "BSD-2-Clause.txt": "5f662b354cd40cd5339d5aa05d74b15405138230",
-    "CC-BY-SA-4.0.txt": "7d4f96c54aa155a17387e64501c50b6a0469932c",
-    "GCC-exception-3.1.txt": "eecede4d0707e2b8ff69c24c5c0160f00ada80e9",
-    "GPL-2.0-only.txt": "492485e09b411a53771ce08b50cfc4cb1bf4edde",
-    "GPL-3.0-or-later.txt": "37b6b8e91b85e34ac07f77bb6d5d9f90626f8d60",
-    "ISC.txt": "6f41c8c63b96e0460597a8dc1255d9c7a65482fa",
-    "LLVM-exception.txt": "fa4b725a0ee50ef723ce5292865e54de7b0bfca4",
-    "MIT.txt": "2071b23b0e08594ea6bc99ac71129ef992abf498",
-    "NCSA.txt": "bb193323bf615d67c591d677636dfdcfba6ec7ff",
-    "OFL-1.1.txt": "6fe84ee21ebe5d2b54dc63b53b4d5c404c083409",
-    "Unicode-3.0.txt": "ee8e69b233293872fcb4d6d4930ec196b63626e7",
+RUST_LICENSE_SHA256 = {
+    "Apache-2.0.txt": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
+    "BSD-2-Clause.txt": "f32fb3b417a194167cfad068223fc975ba96c5960513a10f66a3c28720aec1df",
+    "CC-BY-SA-4.0.txt": "23ee78c8bae49cf08ea2f0c84945c66b987ebe4520881fb51b3dad4fb43d07c2",
+    "GCC-exception-3.1.txt": "a3966c9410ef94a1efbfa9ec04e9c1994026a70623fbf0885ce36737bfba3b54",
+    "GPL-2.0-only.txt": "54b212ba1f97f6948fa5486239ab505dd820b02e50cbfd296b4062c8609a70af",
+    "GPL-3.0-or-later.txt": "05315fce6c35f79b8a35454828995fa26336f235895ac64557abc028f4ffcea2",
+    "ISC.txt": "0ff61769b238634e042ab759dddfd104a8e69d091e3600ae3410e401a6164381",
+    "LLVM-exception.txt": "e34c58338bd89d43e709e226610d8f32b3e3c47f4ad9a99a8dc1d4ac7842488e",
+    "MIT.txt": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0",
+    "NCSA.txt": "39cb0234065c92b9e6cee3830cbb52b1aa289aa8fe9ba2e66730fec5cf05c630",
+    "OFL-1.1.txt": "8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd",
+    "Unicode-3.0.txt": "f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443",
 }
 
 
@@ -111,14 +111,14 @@ def collect_rust_std_notices(root):
     license_root = (root / "licenses").resolve()
     if not license_root.is_relative_to(root) or not license_root.is_dir():
         raise ValueError("Missing or unsafe Rust distribution license directory")
-    if {path.name for path in license_root.iterdir()} != set(RUST_LICENSE_BLOBS):
+    if {path.name for path in license_root.iterdir()} != set(RUST_LICENSE_SHA256):
         raise ValueError("Unexpected Rust distribution license inventory")
-    for name, blob in sorted(RUST_LICENSE_BLOBS.items()):
+    for name, expected_digest in sorted(RUST_LICENSE_SHA256.items()):
         data = read_rust_doc(root, f"licenses/{name}", 1024 * 1024)
-        git_blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
-        if git_blob != blob:
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != expected_digest:
             raise ValueError(f"Rust distribution license differs from pinned source: {name}")
-        output.extend(f"\n--- licenses/{name} SHA256 {hashlib.sha256(data).hexdigest()} ---\n".encode())
+        output.extend(f"\n--- licenses/{name} SHA256 {digest} ---\n".encode())
         output.extend(data)
         output.extend(b"\n")
         if len(output) > MAX_BUNDLE:

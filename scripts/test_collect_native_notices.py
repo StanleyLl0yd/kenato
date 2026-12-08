@@ -86,8 +86,8 @@ class NativeNoticesTest(unittest.TestCase):
         licenses.mkdir()
         data = b"Exact license\n"
         (licenses / "MIT.txt").write_bytes(data)
-        blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
-        with patch("collect_native_notices.RUST_LICENSE_BLOBS", {"MIT.txt": blob}):
+        digest = hashlib.sha256(data).hexdigest()
+        with patch("collect_native_notices.RUST_LICENSE_SHA256", {"MIT.txt": digest}):
             notice = collect_rust_std_notices(self.root)
             self.assertEqual(notice, collect_rust_std_notices(self.root))
             self.assertIn(b"A & B", notice)
