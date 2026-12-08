@@ -14,6 +14,61 @@ MAX_TEXT = 1024 * 1024
 MAX_ENTRIES = 100000
 SOURCE_NOTICE_ROOT = Path(__file__).resolve().with_name("third_party_notices")
 SOURCE_NOTICES = {
+    "androidx.annotation:annotation-experimental:1.4.1": (
+        "6bd4c7c7476f8260cd3bdbb81183583e93fc9f790c27dea7dc314181cbf87aa0",
+        "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.1/annotation-experimental-1.4.1-sources.jar",
+        ("androidx/LICENSE", "androidx/annotation-experimental-1.4.1-COPYRIGHT"),
+    ),
+    "androidx.arch.core:core-common:2.2.0": (
+        "65308a06b1c00ee186cb9e19321383f043b993813f1522c47f4a3e3303bdba41",
+        "https://dl.google.com/dl/android/maven2/androidx/arch/core/core-common/2.2.0/core-common-2.2.0-sources.jar",
+        ("androidx/LICENSE", "androidx/core-common-2.2.0-COPYRIGHT"),
+    ),
+    "androidx.arch.core:core-runtime:2.2.0": (
+        "a1be5e0caa2b07623862af6ae21b3ab0718123245184d0e30dea81b53f990a47",
+        "https://dl.google.com/dl/android/maven2/androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0-sources.jar",
+        ("androidx/LICENSE", "androidx/core-runtime-2.2.0-COPYRIGHT"),
+    ),
+    "androidx.autofill:autofill:1.0.0": (
+        "c9468f56e05006ea151a426c54957cd0799b8b83a579d2846dd22061f33e5ecd",
+        "https://dl.google.com/dl/android/maven2/androidx/autofill/autofill/1.0.0/autofill-1.0.0-sources.jar",
+        ("androidx/LICENSE", "androidx/autofill-1.0.0-COPYRIGHT"),
+    ),
+    "androidx.concurrent:concurrent-futures:1.1.0": (
+        "0ce067c514a0d1049d1bebdf709e344ed3266fe9744275682937cdcb13334e9e",
+        "https://dl.google.com/dl/android/maven2/androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0-sources.jar",
+        ("androidx/LICENSE", "androidx/concurrent-futures-1.1.0-COPYRIGHT"),
+    ),
+    "androidx.customview:customview-poolingcontainer:1.0.0": (
+        "3584102fc49bf399c56e3b7be4bfe12000c46112320cd8cf85cc0a8f93f3e752",
+        "https://dl.google.com/dl/android/maven2/androidx/customview/customview-poolingcontainer/1.0.0/customview-poolingcontainer-1.0.0-sources.jar",
+        ("androidx/LICENSE", "androidx/customview-poolingcontainer-1.0.0-COPYRIGHT"),
+    ),
+    "androidx.emoji2:emoji2:1.4.0": (
+        "433febd3434a45667176c76a64f3f205ca6335a6b544c5b5d57f25a38a375242",
+        "https://dl.google.com/dl/android/maven2/androidx/emoji2/emoji2/1.4.0/emoji2-1.4.0-sources.jar",
+        ("androidx/LICENSE", "androidx/emoji2-1.4.0-COPYRIGHT"),
+    ),
+    "androidx.graphics:graphics-path:1.0.1": (
+        "8ca4032b6d79b351f0b59ad4b580eddbb9423e1652f7c958830687f1eee2ec03",
+        "https://dl.google.com/dl/android/maven2/androidx/graphics/graphics-path/1.0.1/graphics-path-1.0.1-sources.jar",
+        ("androidx/LICENSE", "androidx/graphics-path-1.0.1-COPYRIGHT"),
+    ),
+    "androidx.interpolator:interpolator:1.0.0": (
+        "33193135a64fe21fa2c35eec6688f1a76e512606c0fc83dc1b689e37add7732a",
+        "https://dl.google.com/dl/android/maven2/androidx/interpolator/interpolator/1.0.0/interpolator-1.0.0-sources.jar",
+        ("androidx/LICENSE", "androidx/interpolator-1.0.0-COPYRIGHT"),
+    ),
+    "androidx.tracing:tracing:1.2.0": (
+        "6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2",
+        "https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.2.0/tracing-1.2.0-sources.jar",
+        ("androidx/LICENSE", "androidx/tracing-1.2.0-COPYRIGHT"),
+    ),
+    "androidx.versionedparcelable:versionedparcelable:1.1.1": (
+        "57e8d93260d18d5b9007c9eed3c64ad159de90c8609ebfc74a347cbd514535a4",
+        "https://dl.google.com/dl/android/maven2/androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1-sources.jar",
+        ("androidx/LICENSE", "androidx/versionedparcelable-1.1.1-COPYRIGHT"),
+    ),
     "com.google.zxing:core:3.5.4": (
         "71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13",
         "https://github.com/zxing/zxing/tree/f651b0a0375676e47144f73397dddff8868b0e4c",

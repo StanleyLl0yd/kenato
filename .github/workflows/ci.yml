@@ -28,35 +28,6 @@ jobs:
       - name: Verify CI supply-chain policy
         run: python3 scripts/verify_ci_supply_chain.py
 
-      - name: Observe remaining exact AndroidX source notices
-        run: |
-          set -euo pipefail
-          temp="$(mktemp -d)"
-          trap 'rm -rf "$temp"' EXIT
-          for coordinate in \
-            androidx.annotation:annotation-experimental:1.4.1 \
-            androidx.arch.core:core-common:2.2.0 \
-            androidx.arch.core:core-runtime:2.2.0 \
-            androidx.autofill:autofill:1.0.0 \
-            androidx.concurrent:concurrent-futures:1.1.0 \
-            androidx.customview:customview-poolingcontainer:1.0.0 \
-            androidx.emoji2:emoji2:1.4.0 \
-            androidx.graphics:graphics-path:1.0.1 \
-            androidx.interpolator:interpolator:1.0.0 \
-            androidx.tracing:tracing:1.2.0 \
-            androidx.versionedparcelable:versionedparcelable:1.1.1; do
-            IFS=: read -r group artifact version <<< "$coordinate"
-            relative="${group//./\/}/$artifact/$version/$artifact-$version-sources.jar"
-            if curl --proto '=https' --proto-redir '=https' --location --fail --silent --show-error \
-                --connect-timeout 10 --max-time 25 --max-filesize 8388608 \
-                "https://dl.google.com/dl/android/maven2/$relative" --output "$temp/source.jar"; then
-              python3 scripts/probe_androidx_source_notices.py "$coordinate" "$temp/source.jar"
-            else
-              printf 'OPEN: source archive unavailable: %s\n' "$coordinate"
-            fi
-            rm -f "$temp/source.jar"
-          done
-
       - name: Parse Windows OCI operator helper
         shell: pwsh
         run: |
