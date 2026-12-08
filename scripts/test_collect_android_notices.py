@@ -76,6 +76,31 @@ class AndroidNoticesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Conflicting runtime artifact bytes"):
                 collect(pairs)
 
+    def test_source_notice_is_bound_to_exact_selected_artifact(self):
+        path = self.archive("library.jar", [("example.class", b"fixture")])
+        notice = self.root / "LICENSE"
+        notice.write_bytes(b"Upstream license\n")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        records = {"g:library:1": (digest, "https://example.invalid/revision", ("LICENSE",))}
+        with patch("collect_android_notices.SOURCE_NOTICES", records), \
+                patch("collect_android_notices.SOURCE_NOTICE_ROOT", self.root):
+            report = []
+            data = collect([("g:library:1", path)], report)
+            self.assertIn(b"Upstream license\n", data)
+            self.assertIn(b"https://example.invalid/revision", data)
+            self.assertEqual(report[0]["embedded"], 0)
+            self.assertEqual(report[0]["supplemental"], 1)
+            self.assertNotIn(b"OPEN: no embedded license text detected", data)
+            self.assertNotIn(b"Upstream license", collect([("g:library:2", path)]))
+            notice.unlink()
+            with self.assertRaisesRegex(ValueError, "Missing or unsafe source notice"):
+                collect([("g:library:1", path)])
+            notice.write_bytes(b"Upstream license\n")
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("example.class", b"changed")
+            with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
+                collect([("g:library:1", path)])
+
     def test_bounds_and_unknown_archive_type(self):
         path = self.archive("large.jar", [("LICENSE", b"text")])
         with patch("collect_android_notices.MAX_TEXT", 3), self.assertRaises(ValueError):

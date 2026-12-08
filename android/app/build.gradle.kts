@@ -8,6 +8,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputDirectory
@@ -34,6 +35,9 @@ abstract class CollectAndroidNotices : DefaultTask() {
 
     @get:InputFile
     abstract val sharedLicenseHelper: RegularFileProperty
+
+    @get:InputDirectory
+    abstract val sourceNotices: DirectoryProperty
 
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
@@ -197,6 +201,7 @@ androidComponents {
             collector.set(rootProject.layout.projectDirectory.file("scripts/collect_android_notices.py"))
             sharedLimits.set(rootProject.layout.projectDirectory.file("scripts/collect_native_notices.py"))
             sharedLicenseHelper.set(rootProject.layout.projectDirectory.file("scripts/report_dependency_licenses.py"))
+            sourceNotices.set(rootProject.layout.projectDirectory.dir("scripts/third_party_notices"))
             outputDirectory.set(layout.buildDirectory.dir("generated/runtimeNotices/" + variant.name))
         }
         requireNotNull(variant.sources.assets).addGeneratedSourceDirectory(

@@ -12,6 +12,19 @@ MAX_ARCHIVE = 128 * 1024 * 1024
 MAX_NESTED = 64 * 1024 * 1024
 MAX_TEXT = 1024 * 1024
 MAX_ENTRIES = 100000
+SOURCE_NOTICE_ROOT = Path(__file__).resolve().with_name("third_party_notices")
+SOURCE_NOTICES = {
+    "com.google.zxing:core:3.5.4": (
+        "71de5d89341b5fcf5dd89da7f44e84d825d0e084cdf3ec77c9abe26b0f0ceb13",
+        "https://github.com/zxing/zxing/tree/f651b0a0375676e47144f73397dddff8868b0e4c",
+        ("zxing-3.5.4/LICENSE", "zxing-3.5.4/NOTICE"),
+    ),
+    "com.google.guava:listenablefuture:1.0": (
+        "e4ad7607e5c0477c6f890ef26a49cb8d1bb4dffb650bab4502afee64644e3069",
+        "https://github.com/google/guava/tree/a35bfd9ea855539354b783ee74839e384f7af98a/futures/listenablefuture1",
+        ("listenablefuture-1.0/COPYING", "listenablefuture-1.0/COPYRIGHT"),
+    ),
+}
 
 
 def safe_label(value):
@@ -72,6 +85,24 @@ def archive_digest(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+def source_notices(label, digest):
+    record = SOURCE_NOTICES.get(label)
+    if record is None:
+        return
+    expected, source, paths = record
+    if digest != expected:
+        raise ValueError(f"Source notice artifact digest mismatch: {label}")
+    for relative in paths:
+        path = (SOURCE_NOTICE_ROOT / relative).resolve()
+        if not path.is_relative_to(SOURCE_NOTICE_ROOT.resolve()) or not path.is_file():
+            raise ValueError("Missing or unsafe source notice")
+        if not 0 < path.stat().st_size <= MAX_TEXT:
+            raise ValueError("Empty or oversized source notice")
+        data = path.read_bytes()
+        data.decode("utf-8")
+        yield safe_label(relative), source, data
+
+
 def collect(artifacts, report=None):
     output = bytearray(b"Kenato Android runtime artifact notices\n"
                        b"Embedded text from selected AAR/JAR inputs before shrinking and packaging.\n"
@@ -99,10 +130,21 @@ def collect(artifacts, report=None):
                 output.extend(b"\n")
                 if len(output) > MAX_BUNDLE:
                     raise ValueError("Android notice bundle exceeds limit")
+        supplemental = 0
+        for relative, source, data in source_notices(label, digest):
+            supplemental += 1
+            output.extend(f"\n--- Upstream {relative} | {source} | SHA256 {hashlib.sha256(data).hexdigest()} ---\n".encode())
+            output.extend(data)
+            output.extend(b"\n")
+            if len(output) > MAX_BUNDLE:
+                raise ValueError("Android notice bundle exceeds limit")
         if report is not None:
-            report.append({"artifact": label, "filename": name, "sha256": digest, "embedded": count})
-        if not count:
+            report.append({"artifact": label, "filename": name, "sha256": digest,
+                           "embedded": count, "supplemental": supplemental})
+        if not count and not supplemental:
             output.extend(b"OPEN: no embedded license text detected\n")
+        elif not count:
+            output.extend(b"No embedded license text detected; upstream notices supplied.\n")
         if len(output) > MAX_BUNDLE:
             raise ValueError("Android notice bundle exceeds limit")
     if not seen:
