@@ -274,7 +274,10 @@ jobs:
           GOOS: linux
           GOARCH: arm64
           CGO_ENABLED: "0"
-        run: go build -o /tmp/kenato-server-arm64 ./cmd/kenato-server
+        run: |
+          go build -o /tmp/kenato-server-arm64 ./cmd/kenato-server
+          python3 ../scripts/collect_server_notices.py /tmp/kenato-server-arm64 /tmp/kenato-server-arm64-NOTICES.txt
+          test -s /tmp/kenato-server-arm64-NOTICES.txt
 
   protocol:
     name: Protocol syntax
