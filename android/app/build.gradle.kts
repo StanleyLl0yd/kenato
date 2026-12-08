@@ -1,10 +1,54 @@
 import java.io.File
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import javax.inject.Inject
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
+import org.gradle.process.ExecOperations
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+abstract class CollectAndroidNotices : DefaultTask() {
+    @get:InputFiles
+    abstract val archives: ConfigurableFileCollection
+
+    @get:Input
+    abstract val artifactLabels: ListProperty<String>
+
+    @get:InputFile
+    abstract val collector: RegularFileProperty
+
+    @get:InputFile
+    abstract val sharedLimits: RegularFileProperty
+
+    @get:InputFile
+    abstract val sharedLicenseHelper: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val execOperations: ExecOperations
+
+    @TaskAction
+    fun collect() {
+        val target = outputDirectory.file("kenato/licenses/android/NOTICE.txt").get().asFile
+        execOperations.exec {
+            commandLine(listOf("python3", collector.get().asFile.absolutePath, target.absolutePath) +
+                artifactLabels.get())
+        }
+    }
 }
 
 val releaseKeystorePath = providers.environmentVariable("KENATO_KEYSTORE_PATH").orNull
@@ -135,6 +179,29 @@ android {
 androidComponents {
     beforeVariants { variant ->
         if (m160Enabled) variant.enable = variant.buildType == "m160Voice"
+    }
+    onVariants { variant ->
+        val artifacts = variant.runtimeConfiguration.incoming.artifacts
+        val notices = tasks.register<CollectAndroidNotices>(
+            "collect" + variant.name.replaceFirstChar { it.uppercaseChar() } + "RuntimeNotices",
+        ) {
+            archives.from(artifacts.artifactFiles)
+            artifactLabels.set(artifacts.resolvedArtifacts.map { selected ->
+                selected.sortedBy { it.id.displayName }.flatMap { artifact ->
+                    val id = artifact.id.componentIdentifier
+                    val label = if (id is ModuleComponentIdentifier) id.displayName
+                        else "local:" + artifact.file.name
+                    listOf(label, artifact.file.absolutePath)
+                }
+            })
+            collector.set(rootProject.layout.projectDirectory.file("scripts/collect_android_notices.py"))
+            sharedLimits.set(rootProject.layout.projectDirectory.file("scripts/collect_native_notices.py"))
+            sharedLicenseHelper.set(rootProject.layout.projectDirectory.file("scripts/report_dependency_licenses.py"))
+            outputDirectory.set(layout.buildDirectory.dir("generated/runtimeNotices/" + variant.name))
+        }
+        requireNotNull(variant.sources.assets).addGeneratedSourceDirectory(
+            notices, CollectAndroidNotices::outputDirectory,
+        )
     }
 }
 

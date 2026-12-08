@@ -33,6 +33,11 @@ internal fun NativeLegalNotices() = ThirdPartyLegalNotices(
 )
 
 @Composable
+internal fun AndroidLegalNotices() = ThirdPartyLegalNotices(
+    "kenato/licenses/android/NOTICE.txt", "Third-party licenses (Android)", "Android third-party notices",
+)
+
+@Composable
 private fun ThirdPartyLegalNotices(assetPath: String, label: String, dialogTitle: String) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text(label) }

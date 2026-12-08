@@ -8,10 +8,10 @@ from collect_native_notices import MAX_BUNDLE
 ASSET = "assets/kenato/licenses/native/NOTICE.txt"
 
 
-def verify(expected, archive):
+def verify(expected, archive, asset=ASSET):
     if not expected or len(expected) > MAX_BUNDLE:
         raise ValueError("Invalid expected notice size")
-    name = "base/" + ASSET if archive.suffix == ".aab" else ASSET
+    name = "base/" + asset if archive.suffix == ".aab" else asset
     with zipfile.ZipFile(archive) as package:
         entries = [item for item in package.infolist() if item.filename == name]
         if len(entries) != 1 or entries[0].file_size != len(expected):
@@ -21,13 +21,18 @@ def verify(expected, archive):
 
 
 def main():
-    source, *archives = map(Path, sys.argv[1:])
+    args = sys.argv[1:]
+    asset = ASSET
+    if args and args[0] == "--android":
+        asset = "assets/kenato/licenses/android/NOTICE.txt"
+        args = args[1:]
+    source, *archives = map(Path, args)
     if not archives or source.stat().st_size > MAX_BUNDLE:
         raise ValueError("Missing packages or oversized notice")
     expected = source.read_bytes()
     for archive in archives:
-        verify(expected, archive)
-        print(f"Verified native notice: {archive}")
+        verify(expected, archive, asset)
+        print(f"Verified notice {asset}: {archive}")
 
 
 if __name__ == "__main__":

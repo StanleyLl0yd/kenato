@@ -90,6 +90,15 @@ jobs:
               python3 scripts/report_dependency_licenses.py rust
           done
 
+      - name: Report target-specific native normal dependency graphs
+        run: |
+          set -euo pipefail
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            echo "Target: $target (normal edges, not proof of linked membership)"
+            cargo +1.96.0 tree --locked --manifest-path native/session-jni/Cargo.toml \
+              --target "$target" --edges normal --prefix none | sort -u
+          done
+
       - name: Verify repository security baseline
         run: |
           python3 scripts/verify_security_baseline.py
@@ -157,6 +166,16 @@ jobs:
             android/app/build/outputs/apk/release/app-release-unsigned.apk \
             android/app/build/outputs/bundle/release/app-release.aab
 
+      - name: Verify Android runtime notices in default packages
+        run: |
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/debug/kenato/licenses/android/NOTICE.txt \
+            android/app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/release/kenato/licenses/android/NOTICE.txt \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android/app/build/outputs/bundle/release/app-release.aab
+
       - name: Report default Android runtime dependency licenses
         run: |
           ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
@@ -210,6 +229,8 @@ jobs:
           PY
           python3 scripts/verify_native_notices.py \
             android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt "$apk"
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/m160Voice/kenato/licenses/android/NOTICE.txt "$apk"
           rm -f "$aar" "$apk"
 
       - name: Guard Android Java17 bytecode after JDK25 build
