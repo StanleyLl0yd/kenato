@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,6 +33,36 @@ class NativeNoticesTest(unittest.TestCase):
 
     def test_missing_text_is_explicit(self):
         self.assertIn(b"OPEN: no license text found", collect({"packages": [self.package]}, b"lock"))
+
+    def test_source_notice_requires_exact_crate_checksum_and_revision(self):
+        checksum = "a" * 64
+        revision = "b" * 40
+        lock = (
+            '[[package]]\nname = "example"\nversion = "1.0.0"\n'
+            'source = "registry+https://example.invalid"\n'
+            f'checksum = "{checksum}"\n'
+        ).encode()
+        record = {"example@1.0.0": (checksum, "https://example.invalid/revision",
+                                     revision, "crate", ("LICENSE-UPSTREAM",))}
+        vcs = self.root / ".cargo_vcs_info.json"
+        notice_root = self.root / "upstream"
+        notice_root.mkdir()
+        (notice_root / "LICENSE-UPSTREAM").write_bytes(b"Upstream license\n")
+        vcs.write_text(json.dumps({"git": {"sha1": revision}, "path_in_vcs": "crate"}))
+        metadata = {"packages": [self.package]}
+        with patch("collect_native_notices.SOURCE_NOTICES", record), \
+                patch("collect_native_notices.SOURCE_NOTICE_ROOT", notice_root):
+            data = collect(metadata, lock)
+            self.assertIn(b"Upstream license\n", data)
+            self.assertNotIn(b"OPEN: no license text found", data)
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                collect(metadata, lock.replace(checksum.encode(), b"c" * 64))
+            vcs.write_text(json.dumps({"git": {"sha1": revision, "dirty": True}, "path_in_vcs": "crate"}))
+            with self.assertRaisesRegex(ValueError, "revision mismatch"):
+                collect(metadata, lock)
+            vcs.unlink()
+            with self.assertRaisesRegex(ValueError, "Missing crate source revision"):
+                collect(metadata, lock)
 
     def test_duplicate_and_invalid_declared_file_rejected(self):
         with self.assertRaises(ValueError):

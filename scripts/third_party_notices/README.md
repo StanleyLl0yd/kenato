@@ -7,3 +7,10 @@ These texts supplement the embedded archive notices for two exact selected artif
 - The collector matches exact selected artifact identities and SHA-256 values observed in CI job 147357223259 before including these texts. Changes to the selected bytes require fresh review.
 
 Remaining nested, native, other dependency, and legal acceptance obligations remain open.
+
+## Native Rust root-text supplements
+
+- Both matrix-pickle and matrix-pickle-derive 0.2.3 release tags resolve to `3eb007eae1ca87e3a3683c99a58fd19289abae52`; exact shared root LICENSE blob `f433b1a53f5b830a205fd2df78e2b34974656c7b`. COPYRIGHT preserves all distinct copyright lines observed across the five production Rust files of the two crates.
+- jni-sys-macros 0.4.1 release tag `v0.4.1-macros` resolves to `64d77b7a5f119d7b55b4e2c169a4668067ff59e6`; exact root Apache/MIT license blobs `8f71f43fee3f78649d238238cbde51e6d7055c82` and `2008402b8a1299cf118ea38e02116bfcc72e53c3`.
+- Collection requires the exact locked registry checksum and clean matching crate `.cargo_vcs_info.json` revision/path before including the supplemental texts. The actual CI crate metadata must confirm this correspondence; these are not reproducible-build attestations.
+- r-efi 6.0.0 remains open: the exact upstream release has license declarations but no standalone root license text and is absent from the observed Android normal dependency graphs. No target-membership or legal clearance is inferred.

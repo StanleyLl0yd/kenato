@@ -3,10 +3,63 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import tomllib
 
 from report_dependency_licenses import license_files
 
 MAX_BUNDLE = 4 * 1024 * 1024
+SOURCE_NOTICE_ROOT = Path(__file__).resolve().with_name("third_party_notices")
+SOURCE_NOTICES = {
+    "matrix-pickle@0.2.3": (
+        "b3d65d46b7379dd0afa4a42f9b2269821d31afdee0111b5e0d74e3bee03553a0",
+        "https://github.com/matrix-org/matrix-pickle/tree/3eb007eae1ca87e3a3683c99a58fd19289abae52",
+        "3eb007eae1ca87e3a3683c99a58fd19289abae52", "crates/matrix-pickle",
+        ("matrix-pickle-0.2.3/LICENSE", "matrix-pickle-0.2.3/COPYRIGHT"),
+    ),
+    "matrix-pickle-derive@0.2.3": (
+        "414b5e4c34009f2bc3fe35dd018f25755ca38858096574841c7332f99e2c7e77",
+        "https://github.com/matrix-org/matrix-pickle/tree/3eb007eae1ca87e3a3683c99a58fd19289abae52",
+        "3eb007eae1ca87e3a3683c99a58fd19289abae52", "crates/matrix-pickle-derive",
+        ("matrix-pickle-0.2.3/LICENSE", "matrix-pickle-0.2.3/COPYRIGHT"),
+    ),
+    "jni-sys-macros@0.4.1": (
+        "38c0b942f458fe50cdac086d2f946512305e5631e720728f2a61aabcd47a6264",
+        "https://github.com/jni-rs/jni-sys/tree/64d77b7a5f119d7b55b4e2c169a4668067ff59e6",
+        "64d77b7a5f119d7b55b4e2c169a4668067ff59e6", "jni-sys-macros",
+        ("jni-sys-macros-0.4.1/LICENSE-APACHE", "jni-sys-macros-0.4.1/LICENSE-MIT"),
+    ),
+}
+
+
+def source_notices(package, root, lock):
+    name = f'{package["name"]}@{package["version"]}'
+    record = SOURCE_NOTICES.get(name)
+    if record is None:
+        return
+    checksum, source, revision, vcs_path, paths = record
+    matches = [
+        item for item in tomllib.loads(lock.decode("utf-8"))["package"]
+        if item["name"] == package["name"] and item["version"] == package["version"]
+        and item.get("source") == package["source"]
+    ]
+    if len(matches) != 1 or matches[0].get("checksum") != checksum:
+        raise ValueError(f"Source notice crate checksum mismatch: {name}")
+    vcs = root / ".cargo_vcs_info.json"
+    if not vcs.is_file() or not 0 < vcs.stat().st_size <= 4096:
+        raise ValueError(f"Missing crate source revision: {name}")
+    info = json.loads(vcs.read_bytes())
+    if (info["git"]["sha1"] != revision or info["git"].get("dirty", False)
+            or info.get("path_in_vcs") != vcs_path):
+        raise ValueError(f"Source notice crate revision mismatch: {name}")
+    for relative in paths:
+        path = (SOURCE_NOTICE_ROOT / relative).resolve()
+        if not path.is_relative_to(SOURCE_NOTICE_ROOT.resolve()) or not path.is_file():
+            raise ValueError("Missing or unsafe source notice")
+        if not 0 < path.stat().st_size <= 1024 * 1024:
+            raise ValueError("Empty or oversized source notice")
+        data = path.read_bytes()
+        data.decode("utf-8")
+        yield relative, source, data
 
 
 def collect(metadata, lock):
@@ -36,8 +89,18 @@ def collect(metadata, lock):
                 raise ValueError("Invalid declared license file")
         files = license_files(root, declared)
         output.extend(f'\n=== {name} | {package.get("license") or "OPEN: no declaration"} ===\n'.encode())
-        if not files:
+        supplemental = 0
+        for relative, upstream, data in source_notices(package, root, lock):
+            supplemental += 1
+            output.extend(f"\n--- Upstream {relative} | {upstream} | SHA256 {hashlib.sha256(data).hexdigest()} ---\n".encode())
+            output.extend(data)
+            output.extend(b"\n")
+            if len(output) > MAX_BUNDLE:
+                raise ValueError("Native notice bundle exceeds limit")
+        if not files and not supplemental:
             output.extend(b"OPEN: no license text found in package root\n")
+        elif not files:
+            output.extend(b"No root license text found; upstream notices supplied.\n")
         for item in files:
             path = root / item["file"]
             if "sha256" not in item or not path.resolve().is_relative_to(root):
