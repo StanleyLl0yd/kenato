@@ -30,6 +30,9 @@ required = (
     "sha256sum --check SHA256SUMS",
     "cat dist/SHA256SUMS",
     "PROVENANCE.txt",
+    "collect_server_notices.py dist/kenato-server-linux-arm64 dist/THIRD_PARTY_NOTICES.txt",
+    "third_party_notices_sha256=",
+    "server/dist/THIRD_PARTY_NOTICES.txt",
     "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
     "retention-days: 14",
 )

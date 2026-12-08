@@ -169,6 +169,17 @@ jobs:
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
+      - name: Report Go dependency license files and server module closure
+        run: |
+          set -euo pipefail
+          go mod download -json all | python3 ../scripts/report_dependency_licenses.py go
+          for arch in amd64 arm64; do
+            echo "Linux $arch server module closure:"
+            GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go list -deps \
+              -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}' ./cmd/kenato-server |
+              sort -u
+          done
+
       - name: Format check
         run: |
           files="$(gofmt -l .)"
@@ -201,7 +212,10 @@ jobs:
           GOOS: linux
           GOARCH: arm64
           CGO_ENABLED: "0"
-        run: go build -o /tmp/kenato-server-arm64 ./cmd/kenato-server
+        run: |
+          go build -o /tmp/kenato-server-arm64 ./cmd/kenato-server
+          python3 ../scripts/collect_server_notices.py /tmp/kenato-server-arm64 /tmp/kenato-server-arm64-NOTICES.txt
+          test -s /tmp/kenato-server-arm64-NOTICES.txt
 
   protocol:
     name: Protocol syntax
