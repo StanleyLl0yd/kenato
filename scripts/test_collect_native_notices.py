@@ -7,7 +7,7 @@ from unittest.mock import patch
 import warnings
 import zipfile
 
-from collect_native_notices import collect
+from collect_native_notices import collect, collect_rust_std_notices
 from verify_native_notices import ASSET, verify
 
 
@@ -74,6 +74,42 @@ class NativeNoticesTest(unittest.TestCase):
         (self.root / "LICENSE").write_text("license\n", encoding="utf-8")
         with patch("collect_native_notices.MAX_BUNDLE", 100), self.assertRaises(ValueError):
             collect({"packages": [self.package]}, b"lock")
+
+    def test_rust_std_distribution_document_and_exact_license_text(self):
+        html = (b"<h1>Copyright notices for The Rust Standard Library</h1>"
+                b"<h2>In-tree files</h2><p>A &amp; B</p>"
+                b"<h2>Out-of-tree dependencies</h2>"
+                b"<details><summary>Notice</summary><pre>line one\nline two</pre></details>"
+                b'<a href="https://example.invalid/license">License</a>')
+        (self.root / "COPYRIGHT-library.html").write_bytes(html)
+        licenses = self.root / "licenses"
+        licenses.mkdir()
+        data = b"Exact license\n"
+        (licenses / "MIT.txt").write_bytes(data)
+        blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+        with patch("collect_native_notices.RUST_LICENSE_BLOBS", {"MIT.txt": blob}):
+            notice = collect_rust_std_notices(self.root)
+            self.assertEqual(notice, collect_rust_std_notices(self.root))
+            self.assertIn(b"A & B", notice)
+            self.assertIn(b"line one\nline two", notice)
+            self.assertIn(b"https://example.invalid/license", notice)
+            self.assertIn(data, notice)
+            self.assertIn(hashlib.sha256(html).hexdigest().encode(), notice)
+            self.assertNotIn(b"<details>", notice)
+            (licenses / "MIT.txt").write_bytes(b"Changed")
+            with self.assertRaisesRegex(ValueError, "differs from pinned source"):
+                collect_rust_std_notices(self.root)
+            (licenses / "MIT.txt").write_bytes(data)
+            (licenses / "extra.txt").write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "Unexpected Rust distribution license inventory"):
+                collect_rust_std_notices(self.root)
+            (licenses / "extra.txt").unlink()
+            (self.root / "COPYRIGHT-library.html").write_bytes(b"<h1>Wrong document</h1>")
+            with self.assertRaisesRegex(ValueError, "Unexpected Rust standard library copyright document"):
+                collect_rust_std_notices(self.root)
+            (self.root / "COPYRIGHT-library.html").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing or unsafe Rust distribution notice"):
+                collect_rust_std_notices(self.root)
 
     def test_packaging_exact_bytes_and_duplicate_rejection(self):
         expected = b"notice"

@@ -1,5 +1,6 @@
 """Package available license texts from the locked JNI dependency inventory."""
 import hashlib
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import sys
@@ -29,6 +30,100 @@ SOURCE_NOTICES = {
         ("jni-sys-macros-0.4.1/LICENSE-APACHE", "jni-sys-macros-0.4.1/LICENSE-MIT"),
     ),
 }
+
+
+RUST_STD_REVISION = "ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96"
+RUST_LICENSE_BLOBS = {
+    "Apache-2.0.txt": "137069b823873b8bcf42979bcf8e9371052d26a2",
+    "BSD-2-Clause.txt": "5f662b354cd40cd5339d5aa05d74b15405138230",
+    "CC-BY-SA-4.0.txt": "7d4f96c54aa155a17387e64501c50b6a0469932c",
+    "GCC-exception-3.1.txt": "eecede4d0707e2b8ff69c24c5c0160f00ada80e9",
+    "GPL-2.0-only.txt": "492485e09b411a53771ce08b50cfc4cb1bf4edde",
+    "GPL-3.0-or-later.txt": "37b6b8e91b85e34ac07f77bb6d5d9f90626f8d60",
+    "ISC.txt": "6f41c8c63b96e0460597a8dc1255d9c7a65482fa",
+    "LLVM-exception.txt": "fa4b725a0ee50ef723ce5292865e54de7b0bfca4",
+    "MIT.txt": "2071b23b0e08594ea6bc99ac71129ef992abf498",
+    "NCSA.txt": "bb193323bf615d67c591d677636dfdcfba6ec7ff",
+    "OFL-1.1.txt": "6fe84ee21ebe5d2b54dc63b53b4d5c404c083409",
+    "Unicode-3.0.txt": "ee8e69b233293872fcb4d6d4930ec196b63626e7",
+}
+
+
+class NoticeText(HTMLParser):
+    BLOCKS = {"title", "h1", "h2", "h3", "p", "li", "div", "pre", "summary", "br", "hr"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.BLOCKS:
+            self.parts.append("\n")
+        if tag == "a":
+            href = dict(attrs).get("href")
+            if href and not href.startswith("#"):
+                self.parts.append(f"[{href}] ")
+
+    def handle_endtag(self, tag):
+        if tag in self.BLOCKS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def read_rust_doc(root, relative, limit):
+    path = (root / relative).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f"Missing or unsafe Rust distribution notice: {relative}")
+    if not 0 < path.stat().st_size <= limit:
+        raise ValueError(f"Empty or oversized Rust distribution notice: {relative}")
+    data = path.read_bytes()
+    if not 0 < len(data) <= limit:
+        raise ValueError(f"Empty or oversized Rust distribution notice: {relative}")
+    data.decode("utf-8")
+    return data
+
+
+def collect_rust_std_notices(root):
+    root = root.resolve()
+    html = read_rust_doc(root, "COPYRIGHT-library.html", MAX_BUNDLE)
+    parser = NoticeText()
+    parser.feed(html.decode("utf-8"))
+    parser.close()
+    plain = "".join(parser.parts)
+    if not all(marker in plain for marker in (
+        "Copyright notices for The Rust Standard Library",
+        "In-tree files",
+        "Out-of-tree dependencies",
+    )):
+        raise ValueError("Unexpected Rust standard library copyright document")
+    output = bytearray(
+        f"\n=== Rust 1.96.0 standard library | {RUST_STD_REVISION} ===\n"
+        "Copyright (c) The Rust Project Contributors\n"
+        "Official installed distribution copyright document, rendered as plain text.\n"
+        "The distribution license directory is included conservatively; "
+        "this does not establish linked Android target membership or legal clearance.\n"
+        f"--- COPYRIGHT-library.html (source SHA256 {hashlib.sha256(html).hexdigest()}) ---\n"
+        .encode()
+    )
+    output.extend(plain.encode("utf-8"))
+    license_root = (root / "licenses").resolve()
+    if not license_root.is_relative_to(root) or not license_root.is_dir():
+        raise ValueError("Missing or unsafe Rust distribution license directory")
+    if {path.name for path in license_root.iterdir()} != set(RUST_LICENSE_BLOBS):
+        raise ValueError("Unexpected Rust distribution license inventory")
+    for name, blob in sorted(RUST_LICENSE_BLOBS.items()):
+        data = read_rust_doc(root, f"licenses/{name}", 1024 * 1024)
+        git_blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()
+        if git_blob != blob:
+            raise ValueError(f"Rust distribution license differs from pinned source: {name}")
+        output.extend(f"\n--- licenses/{name} SHA256 {hashlib.sha256(data).hexdigest()} ---\n".encode())
+        output.extend(data)
+        output.extend(b"\n")
+        if len(output) > MAX_BUNDLE:
+            raise ValueError("Rust standard library notices exceed limit")
+    return bytes(output)
 
 
 def source_notices(package, root, lock):
@@ -120,8 +215,10 @@ def collect(metadata, lock):
 
 
 def main():
-    lock, destination = map(Path, sys.argv[1:])
-    data = collect(json.load(sys.stdin), lock.read_bytes())
+    lock, destination, rust_doc = map(Path, sys.argv[1:])
+    data = collect(json.load(sys.stdin), lock.read_bytes()) + collect_rust_std_notices(rust_doc)
+    if len(data) > MAX_BUNDLE:
+        raise ValueError("Combined native notice bundle exceeds limit")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
     print(f"Native Rust notices: {len(data)} bytes; SHA256 {hashlib.sha256(data).hexdigest()}")

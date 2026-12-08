@@ -32,10 +32,13 @@ if [[ "$actual_ndk_revision" != "$ANDROID_NDK_VERSION" ]]; then
   exit 1
 fi
 
-if ! rustc "+$RUST_TOOLCHAIN" --version | grep -Fq "rustc 1.96.0"; then
-  echo "Rust $RUST_TOOLCHAIN is required for the M3 JNI library." >&2
+rust_version="$(rustc "+$RUST_TOOLCHAIN" --version --verbose)"
+if ! grep -Fxq "release: $RUST_TOOLCHAIN" <<< "$rust_version" ||
+   ! grep -Fxq "commit-hash: ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96" <<< "$rust_version"; then
+  echo "Pinned Rust $RUST_TOOLCHAIN release revision is required for the M3 JNI library." >&2
   exit 1
 fi
+rust_doc="$(rustc "+$RUST_TOOLCHAIN" --print sysroot)/share/doc/rust"
 
 cargo_ndk_version="$(cargo ndk --version 2>/dev/null || true)"
 if [[ "$cargo_ndk_version" != "cargo-ndk $CARGO_NDK_VERSION" ]]; then
@@ -125,7 +128,7 @@ done
 cargo "+$RUST_TOOLCHAIN" metadata --locked --format-version 1 \
   --manifest-path "$crate_dir/Cargo.toml" |
   python3 "$repo_root/scripts/collect_native_notices.py" \
-    "$crate_dir/Cargo.lock" "$notice_dir/kenato/licenses/native/NOTICE.txt"
+    "$crate_dir/Cargo.lock" "$notice_dir/kenato/licenses/native/NOTICE.txt" "$rust_doc"
 
 printf 'M3 Android JNI libraries built with NDK %s / cargo-ndk %s / Rust %s.\n' \
   "$ANDROID_NDK_VERSION" "$CARGO_NDK_VERSION" "$RUST_TOOLCHAIN"
