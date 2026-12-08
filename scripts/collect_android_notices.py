@@ -77,16 +77,18 @@ def collect(artifacts, report=None):
                        b"Embedded text from selected AAR/JAR inputs before shrinking and packaging.\n"
                        b"Missing embedded text does not establish missing or satisfied legal obligations.\n"
                        b"Review POM declarations, upstream licenses, nested/native obligations separately.\n")
-    seen = set()
+    seen = {}
     for label, path in sorted(artifacts, key=lambda pair: (pair[0], pair[1].name)):
         label, name = safe_label(label), safe_label(path.name)
         key = (label, name)
-        if key in seen:
-            raise ValueError("Duplicate runtime artifact identity")
-        seen.add(key)
         if path.suffix.lower() not in (".jar", ".aar"):
-            raise ValueError("Unexpected runtime artifact type")
+            raise ValueError(f"Unexpected runtime artifact type: {label} | {name}")
         digest = archive_digest(path)
+        if key in seen:
+            if seen[key] != digest:
+                raise ValueError(f"Conflicting runtime artifact bytes: {label} | {name}")
+            continue
+        seen[key] = digest
         output.extend(f"\n=== {label} | {name} | SHA256 {digest} ===\n".encode())
         count = 0
         with zipfile.ZipFile(path) as archive:
@@ -118,7 +120,8 @@ def main():
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     print(f"Android runtime artifacts: {len(report)}; without detected embedded texts: "
-          f"{sum(record['embedded'] == 0 for record in report)}")
+          f"{sum(record['embedded'] == 0 for record in report)}; "
+          f"identical repeated inputs: {len(pairs) // 2 - len(report)}")
     for record in report:
         print(json.dumps(record, sort_keys=True))
     print(f"Android notices: {len(data)} bytes; SHA256 {hashlib.sha256(data).hexdigest()}")

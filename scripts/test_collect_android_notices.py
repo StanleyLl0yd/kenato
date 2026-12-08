@@ -52,15 +52,29 @@ class AndroidNoticesTest(unittest.TestCase):
         self.assertIn(b"Root license\n", data)
         self.assertNotIn(b"lint.jar!", data)
 
-    def test_ambiguous_entries_and_artifacts_rejected(self):
+    def test_ambiguous_archive_entries_rejected(self):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             path = self.archive("duplicate.jar", [("LICENSE", b"one"), ("LICENSE", b"two")])
         with self.assertRaises(ValueError):
             collect([("g:duplicate:1", path)])
+
+    def test_identical_repeated_artifacts_deduplicated(self):
         path = self.archive("normal.jar", [("LICENSE", b"one")])
-        with self.assertRaises(ValueError):
-            collect([("g:normal:1", path), ("g:normal:1", path)])
+        other = self.root / "other" / path.name
+        other.parent.mkdir()
+        other.write_bytes(path.read_bytes())
+        label = "g:normal:1"
+        report = []
+        self.assertEqual(collect([(label, path), (label, other)], report), collect([(label, path)]))
+        self.assertEqual(len(report), 1)
+        self.assertEqual(collect([(label, other), (label, path)]), collect([(label, path)]))
+        self.assertNotEqual(collect([(label, path), ("g:different:1", other)]), collect([(label, path)]))
+        with zipfile.ZipFile(other, "w") as archive:
+            archive.writestr("LICENSE", b"two")
+        for pairs in ([(label, path), (label, other)], [(label, other), (label, path)]):
+            with self.assertRaisesRegex(ValueError, "Conflicting runtime artifact bytes"):
+                collect(pairs)
 
     def test_bounds_and_unknown_archive_type(self):
         path = self.archive("large.jar", [("LICENSE", b"text")])
