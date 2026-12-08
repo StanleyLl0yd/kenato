@@ -269,6 +269,13 @@ jobs:
           KENATO_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew :android:app:assembleRelease :android:app:bundleRelease --stacktrace
 
+      - name: Verify native notices in signed packages
+        run: |
+          python3 scripts/verify_native_notices.py \
+            android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt \
+            android/app/build/outputs/apk/release/app-release.apk \
+            android/app/build/outputs/bundle/release/app-release.aab
+
       - name: Guard Android Java17 bytecode after signed build
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61
 

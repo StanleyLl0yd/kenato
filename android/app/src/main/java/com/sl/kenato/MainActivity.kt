@@ -758,6 +758,7 @@ private fun KenatoApp(
             }
 
             if (selectedScreen == "Setup") {
+            NativeLegalNotices()
             if (context.applicationContext is com.sl.kenato.call.ForegroundVoiceMediaProvider) {
                 M160LegalNotices()
             }

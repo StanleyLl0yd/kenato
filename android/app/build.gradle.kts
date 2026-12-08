@@ -13,6 +13,7 @@ val releaseKeyAlias = providers.environmentVariable("KENATO_KEY_ALIAS").orNull
 val releaseKeyPassword = providers.environmentVariable("KENATO_KEY_PASSWORD").orNull
 val m3NativeJniDir = layout.buildDirectory.dir("generated/m3JniLibs")
 val m3NativeJniPath = m3NativeJniDir.get().asFile.absolutePath
+val m3NativeAssetsPath = layout.buildDirectory.dir("generated/m3NativeAssets").get().asFile.absolutePath
 
 val releaseSigningValues = listOf(
     releaseKeystorePath,
@@ -120,6 +121,7 @@ android {
             // Resolve the Provider before passing it to AGP's legacy source-set API: AGP 9 expects
             // a directory path here rather than a Provider or File instance.
             jniLibs.directories.add(m3NativeJniPath)
+            assets.directories.add(m3NativeAssetsPath)
         }
     }
 
@@ -182,9 +184,14 @@ val verifyM3NativeLibraries = tasks.register("verifyM3NativeLibraries") {
     // Keep the execution-time action configuration-cache-safe: Kotlin DSL task actions cannot
     // capture top-level build-script variables, so snapshot the immutable path in task scope.
     val nativeJniPath = m3NativeJniPath
+    val nativeNotice = File(m3NativeAssetsPath, "kenato/licenses/native/NOTICE.txt")
     inputs.dir(nativeJniPath)
+    inputs.file(nativeNotice)
 
     doLast {
+        check(nativeNotice.isFile && nativeNotice.length() in 1L..4194304L) {
+            "Missing or invalid native license notices. Run scripts/build_android_native.sh first."
+        }
         val expected = setOf(
             "armeabi-v7a/libkenato_session_jni.so",
             "arm64-v8a/libkenato_session_jni.so",

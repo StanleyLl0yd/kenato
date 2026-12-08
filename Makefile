@@ -55,6 +55,7 @@ test-security:
 	python3 scripts/test_report_codeql_extraction.py
 	python3 scripts/test_report_dependency_licenses.py
 	python3 scripts/test_collect_server_notices.py
+	python3 scripts/test_collect_native_notices.py
 	python3 scripts/verify_security_baseline.py
 	python3 scripts/verify_repository_verification.py
 	python3 scripts/verify_m4_protocol.py

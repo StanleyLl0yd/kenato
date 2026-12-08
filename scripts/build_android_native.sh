@@ -10,6 +10,7 @@ readonly LIBRARY_NAME="libkenato_session_jni.so"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 crate_dir="$repo_root/native/session-jni"
 output_dir="$repo_root/android/app/build/generated/m3JniLibs"
+notice_dir="$repo_root/android/app/build/generated/m3NativeAssets"
 
 if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
   sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
@@ -49,7 +50,7 @@ for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
   }
 done
 
-rm -rf "$output_dir"
+rm -rf "$output_dir" "$notice_dir"
 mkdir -p "$output_dir"
 
 (
@@ -88,6 +89,11 @@ if [[ "${actual[*]}" != "${expected_sorted[*]}" ]]; then
   printf 'Actual:\n%s\n' "${actual[*]}" >&2
   exit 1
 fi
+
+cargo "+$RUST_TOOLCHAIN" metadata --locked --format-version 1 \
+  --manifest-path "$crate_dir/Cargo.toml" |
+  python3 "$repo_root/scripts/collect_native_notices.py" \
+    "$crate_dir/Cargo.lock" "$notice_dir/kenato/licenses/native/NOTICE.txt"
 
 printf 'M3 Android JNI libraries built with NDK %s / cargo-ndk %s / Rust %s.\n' \
   "$ANDROID_NDK_VERSION" "$CARGO_NDK_VERSION" "$RUST_TOOLCHAIN"

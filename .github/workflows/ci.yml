@@ -149,6 +149,14 @@ jobs:
           :android:app:assembleRelease
           :android:app:bundleRelease
 
+      - name: Verify native Rust notices in default Android packages
+        run: |
+          python3 scripts/verify_native_notices.py \
+            android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt \
+            android/app/build/outputs/apk/debug/app-debug.apk \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android/app/build/outputs/bundle/release/app-release.aab
+
       - name: Report default Android runtime dependency licenses
         run: |
           ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
@@ -200,6 +208,8 @@ jobs:
                   assert candidate.read(name) == baseline.read(name), name
               assert candidate.read("assets/kenato/licenses/m160/NOTICE.txt") == vendor.read("META-INF/NOTICE")
           PY
+          python3 scripts/verify_native_notices.py \
+            android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt "$apk"
           rm -f "$aar" "$apk"
 
       - name: Guard Android Java17 bytecode after JDK25 build

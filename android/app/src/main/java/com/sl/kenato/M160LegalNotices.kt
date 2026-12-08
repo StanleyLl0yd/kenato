@@ -23,19 +23,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun M160LegalNotices() {
+internal fun M160LegalNotices() = ThirdPartyLegalNotices(
+    "kenato/licenses/m160/NOTICE.txt", "Third-party licenses (WebRTC)", "WebRTC third-party notices",
+)
+
+@Composable
+internal fun NativeLegalNotices() = ThirdPartyLegalNotices(
+    "kenato/licenses/native/NOTICE.txt", "Third-party licenses (Rust)", "Native Rust third-party notices",
+)
+
+@Composable
+private fun ThirdPartyLegalNotices(assetPath: String, label: String, dialogTitle: String) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("Third-party licenses (WebRTC)") }
+    TextButton(onClick = { open = true }) { Text(label) }
     if (!open) return
 
     val context = LocalContext.current
     var sections by remember { mutableStateOf<List<String>?>(null) }
     var unavailable by remember { mutableStateOf(false) }
-    LaunchedEffect(context) {
+    LaunchedEffect(context, assetPath) {
         try {
             sections = withContext(Dispatchers.IO) {
-                // This packaged asset is byte-verified against the pinned publisher AAR at build time.
-                context.assets.open("kenato/licenses/m160/NOTICE.txt")
+                context.assets.open(assetPath)
                     .bufferedReader(Charsets.UTF_8).use { reader ->
                         reader.readLines().chunked(24).map { it.joinToString("\n") }
                     }
@@ -47,7 +56,7 @@ internal fun M160LegalNotices() {
 
     AlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("WebRTC third-party notices") },
+        title = { Text(dialogTitle) },
         text = {
             val content = sections
             when {
