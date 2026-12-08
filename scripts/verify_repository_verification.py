@@ -146,10 +146,22 @@ for fragment in (
     "--rerun-tasks",
     ":android:app:assembleDebug",
     ":android:app:testDebugUnitTest",
-    "go test -run '^$' -count=1 ./...",
 ):
     if fragment not in codeql:
         errors.append(f"codeql.yml: Java/Kotlin extraction is missing {fragment!r}")
+
+go_step = re.search(
+    r"(?m)^      - name: Build Go for CodeQL\n([\s\S]*?)(?=^      - name:|\Z)",
+    codeql,
+)
+for fragment in (
+    "if: matrix.language == 'go'",
+    "working-directory: server",
+    "go build ./...",
+    'go test -c -a -o "$test_bins/" ./...',
+):
+    if not go_step or fragment not in go_step.group(1):
+        errors.append(f"codeql.yml: Go extraction is missing {fragment!r}")
 
 # The manual Java/Kotlin extraction must compile candidate-only sources as well
 # as the default application. These markers are a tripwire, not proof of extraction.
