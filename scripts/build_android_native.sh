@@ -90,6 +90,38 @@ if [[ "${actual[*]}" != "${expected_sorted[*]}" ]]; then
   exit 1
 fi
 
+nm_candidates=("$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-nm)
+if [[ "${#nm_candidates[@]}" -ne 1 || ! -x "${nm_candidates[0]}" ]]; then
+  echo "Expected exactly one executable NDK llvm-nm." >&2
+  exit 1
+fi
+
+expected_jni="$(
+  printf 'Java_com_sl_kenato_session_NativeSessionBridge_%s\n' \
+    createAccount \
+    createInboundSession \
+    createOutboundSession \
+    decryptSession \
+    encryptSession \
+    generateAccountOneTimeKeys \
+    inspectAccount \
+    inspectSession \
+    markAccountKeysPublished | LC_ALL=C sort
+)"
+for relative in "${expected[@]}"; do
+  actual_jni="$(
+    "${nm_candidates[0]}" --dynamic --defined-only --format=posix "$output_dir/$relative" |
+      awk '$1 ~ /^Java_/ { if ($2 != "T") exit 1; print $1 }' |
+      LC_ALL=C sort
+  )"
+  if [[ "$actual_jni" != "$expected_jni" ]]; then
+    echo "Unexpected JNI export set: $relative" >&2
+    printf 'Expected:\n%s\nActual:\n%s\n' "$expected_jni" "$actual_jni" >&2
+    exit 1
+  fi
+  printf 'JNI exports verified: %s (9/9)\n' "$relative"
+done
+
 cargo "+$RUST_TOOLCHAIN" metadata --locked --format-version 1 \
   --manifest-path "$crate_dir/Cargo.toml" |
   python3 "$repo_root/scripts/collect_native_notices.py" \

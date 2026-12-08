@@ -103,8 +103,11 @@ jobs:
         if: matrix.language == 'go'
         working-directory: server
         run: |
+          set -euo pipefail
           go build ./...
-          go test -run '^$' -count=1 ./...
+          test_bins="$(mktemp -d "$RUNNER_TEMP/kenato-codeql-go.XXXXXX")"
+          trap 'rm -rf "$test_bins"' EXIT
+          go test -c -a -o "$test_bins/" ./...
 
       - name: Build Android for CodeQL
         if: matrix.language == 'java-kotlin'
