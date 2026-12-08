@@ -13,7 +13,7 @@ use std::{
 };
 
 use jni::{
-    objects::{JByteArray, JClass},
+    objects::{JByteArray, JObject},
     sys::{jbyteArray, jint},
     JNIEnv,
 };
@@ -323,7 +323,7 @@ fn encode_decrypt(result: DecryptResult) -> Result<SecretBytes, BridgeError> {
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createAccount(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
 ) -> jbyteArray {
     run_bridge(env, |_env| encode_account_mutation(create_account()?))
 }
@@ -332,7 +332,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createAcco
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_inspectAccount(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     account_ciphertext: JByteArray<'_>,
     account_pickle_key: JByteArray<'_>,
 ) -> jbyteArray {
@@ -347,7 +347,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_inspectAcc
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_markAccountKeysPublished(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     account_ciphertext: JByteArray<'_>,
     account_pickle_key: JByteArray<'_>,
 ) -> jbyteArray {
@@ -365,7 +365,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_markAccoun
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_generateAccountOneTimeKeys(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     account_ciphertext: JByteArray<'_>,
     account_pickle_key: JByteArray<'_>,
     count: jint,
@@ -387,7 +387,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_generateAc
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createOutboundSession(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     account_ciphertext: JByteArray<'_>,
     account_pickle_key: JByteArray<'_>,
     peer_curve25519_identity_key: JByteArray<'_>,
@@ -414,7 +414,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createOutb
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createInboundSession(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     account_ciphertext: JByteArray<'_>,
     account_pickle_key: JByteArray<'_>,
     expected_peer_curve25519_identity_key: JByteArray<'_>,
@@ -446,7 +446,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_createInbo
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_inspectSession(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     session_ciphertext: JByteArray<'_>,
     session_pickle_key: JByteArray<'_>,
 ) -> jbyteArray {
@@ -464,7 +464,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_inspectSes
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_encryptSession(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     session_ciphertext: JByteArray<'_>,
     session_pickle_key: JByteArray<'_>,
     plaintext: JByteArray<'_>,
@@ -485,7 +485,7 @@ pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_encryptSes
 #[no_mangle]
 pub extern "system" fn Java_com_sl_kenato_session_NativeSessionBridge_decryptSession(
     env: JNIEnv<'_>,
-    _class: JClass<'_>,
+    _receiver: JObject<'_>,
     session_ciphertext: JByteArray<'_>,
     session_pickle_key: JByteArray<'_>,
     message_type: jint,

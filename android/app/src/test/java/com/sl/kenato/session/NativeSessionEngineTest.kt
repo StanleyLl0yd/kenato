@@ -2,12 +2,38 @@ package com.sl.kenato.session
 
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.lang.reflect.Modifier
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class NativeSessionEngineTest {
+    @Test
+    fun nativeBridgeDeclaresInstanceMethodsWithExactSignatures() {
+        val bytes = ByteArray::class.java
+        val int = Int::class.javaPrimitiveType!!
+        val expected = mapOf(
+            "createAccount" to emptyList(),
+            "inspectAccount" to listOf(bytes, bytes),
+            "inspectSession" to listOf(bytes, bytes),
+            "markAccountKeysPublished" to listOf(bytes, bytes),
+            "generateAccountOneTimeKeys" to listOf(bytes, bytes, int),
+            "createOutboundSession" to listOf(bytes, bytes, bytes, bytes, bytes),
+            "createInboundSession" to listOf(bytes, bytes, bytes, int, bytes),
+            "encryptSession" to listOf(bytes, bytes, bytes),
+            "decryptSession" to listOf(bytes, bytes, int, bytes),
+        )
+        val methods = NativeSessionBridge::class.java.declaredMethods
+            .filter { Modifier.isNative(it.modifiers) }
+        assertEquals(expected.size, methods.size)
+        assertEquals(expected, methods.associate { it.name to it.parameterTypes.toList() })
+        methods.forEach {
+            assertEquals(false, Modifier.isStatic(it.modifiers))
+            assertEquals(bytes, it.returnType)
+        }
+    }
+
     @Test
     fun accountMutationResponseDecodesExactNativeShape() {
         val encoded = message {
