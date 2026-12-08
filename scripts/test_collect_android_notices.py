@@ -7,7 +7,7 @@ from unittest.mock import patch
 import warnings
 import zipfile
 
-from collect_android_notices import collect
+from collect_android_notices import SOURCE_NOTICES, collect, source_notices
 
 
 class AndroidNoticesTest(unittest.TestCase):
@@ -100,6 +100,15 @@ class AndroidNoticesTest(unittest.TestCase):
                 archive.writestr("example.class", b"changed")
             with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
                 collect([("g:library:1", path)])
+
+    def test_tracked_source_notice_inventory(self):
+        for label, (digest, source, paths) in SOURCE_NOTICES.items():
+            with self.subTest(label=label):
+                notices = list(source_notices(label, digest))
+                self.assertEqual([relative for relative, _, _ in notices], list(paths))
+                self.assertTrue(all(origin == source and data for _, origin, data in notices))
+                with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
+                    list(source_notices(label, "0" * 64))
 
     def test_bounds_and_unknown_archive_type(self):
         path = self.archive("large.jar", [("LICENSE", b"text")])

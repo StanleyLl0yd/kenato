@@ -24,6 +24,77 @@ SOURCE_NOTICES = {
         "https://github.com/google/guava/tree/a35bfd9ea855539354b783ee74839e384f7af98a/futures/listenablefuture1",
         ("listenablefuture-1.0/COPYING", "listenablefuture-1.0/COPYRIGHT"),
     ),
+    "org.jetbrains.kotlin:kotlin-stdlib:2.4.10": (
+        "4ec0293bc3751423b203f1d8493251c57c42e73eb6377a6b8560d0974ff0a6df",
+        "https://github.com/JetBrains/kotlin/tree/5687445832cd835b4509b9fbc264cdf1a8201093",
+        (
+            "kotlin-stdlib-2.4.10/LICENSE",
+            "kotlin-stdlib-2.4.10/COPYRIGHT",
+            "kotlin-stdlib-2.4.10/GWT-LICENSE",
+            "kotlin-stdlib-2.4.10/THREETENBP-LICENSE",
+            "kotlin-stdlib-2.4.10/GUAVA-LICENSE",
+            "kotlin-stdlib-2.4.10/BOOST-LICENSE",
+            "kotlin-stdlib-2.4.10/THIRD-PARTY-NOTICE",
+        ),
+    ),
+    "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0": (
+        "bd783acd2f9738845d58380f46f45b5cde95d0cb03027d56725338b26bfc4d72",
+        "https://github.com/Kotlin/kotlinx.coroutines/tree/d8d6f8f37978b8e202d93b34f23f101df9c5724d",
+        (
+            "kotlinx-coroutines-1.9.0/LICENSE",
+            "kotlinx-coroutines-1.9.0/NOTICE",
+        ),
+    ),
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0": (
+        "ad89c2892235e670f222d819cb3d81188143cb19a05b59df9889ae4269f5c70a",
+        "https://github.com/Kotlin/kotlinx.coroutines/tree/d8d6f8f37978b8e202d93b34f23f101df9c5724d",
+        (
+            "kotlinx-coroutines-1.9.0/LICENSE",
+            "kotlinx-coroutines-1.9.0/NOTICE",
+        ),
+    ),
+    "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3": (
+        "f0adde45864144475385cf4aa7e0b7feb27f61fcf9472665ed98cc971b06b1eb",
+        "https://github.com/Kotlin/kotlinx.serialization/tree/d4d066d72a9f92f06c640be5a36a22f75d0d7659",
+        (
+            "kotlinx-serialization-1.7.3/LICENSE",
+            "kotlinx-serialization-1.7.3/COPYRIGHT",
+            "kotlinx-serialization-1.7.3/NOTICE",
+        ),
+    ),
+    "org.jetbrains:annotations:23.0.0": (
+        "7b0f19724082cbfcbc66e5abea2b9bc92cf08a1ea11e191933ed43801eb3cd05",
+        "https://github.com/JetBrains/java-annotations/tree/5d06c0c48e0a4fe44b2bc0d5d3e8b113c7a57de2",
+        (
+            "jetbrains-annotations-23.0.0/LICENSE",
+            "jetbrains-annotations-23.0.0/COPYRIGHT",
+        ),
+    ),
+    "org.jspecify:jspecify:1.0.0": (
+        "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab",
+        "https://github.com/jspecify/jspecify/tree/b2a10e14bb81c1b7cb6e488c112fe55cb2218d7d",
+        (
+            "jspecify-1.0.0/LICENSE",
+            "jspecify-1.0.0/COPYRIGHT",
+        ),
+    ),
+    "com.squareup.okhttp3:okhttp-android:5.5.1": (
+        "ce00fd7751cf7e4f28ba73a0287b3cc0c62b8b83f038e428592eeef189513ee1",
+        "https://github.com/lysine-dev/okhttp/tree/be5151ac3b63d3db405b9dbb62632c36cc6a657e",
+        (
+            "okhttp-5.5.1/LICENSE",
+            "okhttp-5.5.1/PUBLIC-SUFFIX-NOTICE",
+            "okhttp-5.5.1/COPYRIGHT",
+        ),
+    ),
+    "com.squareup.okio:okio-jvm:3.18.1": (
+        "b97b640557a650d15411f2be29aef558c4e422a83653cb18ba494311dbed18be",
+        "https://github.com/lysine-dev/okio/tree/9f564fd76310120e35b4ffb94b62d6ab2a26207d",
+        (
+            "okio-3.18.1/LICENSE",
+            "okio-3.18.1/COPYRIGHT",
+        ),
+    ),
 }
 
 
