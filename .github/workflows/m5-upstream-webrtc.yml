@@ -1,0 +1,60 @@
+name: M5 upstream WebRTC ARM64 build
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/m5-upstream-webrtc.yml'
+      - 'scripts/build_upstream_webrtc_android.sh'
+      - 'scripts/inspect_upstream_webrtc_aar.py'
+      - 'docs/development/research/m160-g722-factory-only.patch'
+
+permissions: {}
+
+concurrency:
+  group: m5-upstream-webrtc-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build original WebRTC without publisher patches
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'm5/upstream-webrtc-build'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate build recipe
+        run: |
+          python3 scripts/verify_ci_supply_chain.py
+          bash -n scripts/build_upstream_webrtc_android.sh
+          python3 -m py_compile scripts/inspect_upstream_webrtc_aar.py
+
+      - name: Prepare disposable hosted runner
+        run: |
+          set -euo pipefail
+          df -h
+          docker image prune -af
+          sudo rm -rf -- /usr/local/.ghcup /usr/share/swift /usr/share/dotnet /usr/local/lib/android
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils git locales lsb-release ninja-build \
+            pkg-config python3 python3-setuptools rsync unzip xz-utils openjdk-11-jdk
+          df -h
+
+      - name: Compile pinned upstream Android SDK
+        timeout-minutes: 310
+        run: bash scripts/build_upstream_webrtc_android.sh
+
+      - name: Retain static evidence only, even after failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kenato-upstream-webrtc-build-evidence
+          path: upstream-webrtc-evidence/
+          if-no-files-found: warn
+          retention-days: 14
