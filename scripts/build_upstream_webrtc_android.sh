@@ -117,21 +117,59 @@ stage=dependency_graph
 cp "$OUT/args.gn" "$E/args.gn"
 python3 "$ROOT/depot_tools/gn.py" desc "$OUT" //sdk/android:libjingle_peerconnection_so deps --all > "$E/native-gn-deps.txt"
 python3 "$ROOT/depot_tools/gn.py" desc "$OUT" //sdk/android:libwebrtc deps --all > "$E/java-gn-deps.txt"
-# Preserve the actual graph/link-edge evidence, not just the list of desired codecs.
-if ninja -C "$OUT" -t query libjingle_peerconnection_so.so > "$E/ninja-query.txt" 2>&1 &&
-   ninja -C "$OUT" -t commands -s libjingle_peerconnection_so.so > "$E/ninja-command.txt" 2>&1; then
-  echo "QUERY_CAPTURED_NOT_LINK_CLOSURE" > "$E/link-status.txt"
-else
-  echo "LINK_EDGE_UNRESOLVED" > "$E/link-status.txt"
-fi
+# Run the DEPS-pinned binary directly. The first build's PATH-selected
+# depot_tools Ninja wrapper failed bootstrap, although Siso compiled successfully.
+capture_link() {
+  local ninja="$PWD/third_party/ninja/ninja"
+  local target=libjingle_peerconnection_so.so
+  local rule
+  test -x "$ninja" || return 1
+  "$ninja" --version > "$E/ninja-version.txt" || return
+  sha256sum "$ninja" > "$E/ninja-binary.sha256" || return
+  "$ninja" -C "$OUT" -t query "$target" > "$E/ninja-query.txt" 2> "$E/ninja-query.stderr" || return
+  rule="$(sed -n 's/^  input: \([^[:space:]]\+\)$/\1/p' "$E/ninja-query.txt")"
+  [[ "$rule" =~ ^[a-zA-Z0-9_.-]+$ && "$rule" != phony ]] || return 1
+  "$ninja" -C "$OUT" -t commands -s "$target" > "$E/ninja-command.txt" || return
+  "$ninja" -C "$OUT" -t compdb -x "$rule" > "$ROOT/compdb.json" || return
+  # compdb -x expands Ninja's generated response-file content. This is
+  # graph-derived, not the actual linker rsp or a recorded execution.
+  python3 - "$ROOT/compdb.json" "$OUT" "$E/ninja-expanded-command.txt" <<'PY' || return
+import json
+from pathlib import Path
+import sys
+source, directory, output = map(Path, sys.argv[1:])
+if not 0 < source.stat().st_size <= 32 * 1024 * 1024:
+    raise ValueError("Unexpected compilation database size")
+target = "libjingle_peerconnection_so.so"
+rows = json.loads(source.read_text(encoding="utf-8"))
+matches = [row for row in rows
+           if Path(row.get("output", "")).as_posix() == target]
+if len(matches) != 1 or Path(matches[0]["directory"]).resolve() != directory.resolve():
+    raise ValueError("Expected one exact local link edge")
+command = matches[0]["command"]
+if not isinstance(command, str) or target not in command or not 0 < len(command) <= 8 * 1024 * 1024:
+    raise ValueError("Invalid generated link command")
+output.write_text(command + "\n", encoding="utf-8")
+PY
+  python3 "$KENATO/scripts/capture_m5_m160_link_evidence.py" \
+    --source-root "$PWD" --build-dir "$OUT" --aar "$ROOT/output/libwebrtc.aar" \
+    --query "$E/ninja-query.txt" --command "$E/ninja-expanded-command.txt" \
+    --output "$E/link-edge.json" || return
+}
+stage=link_inventory
+link_rc=0
+capture_link || link_rc=$?
+printf 'exit_code=%s\nscope=GRAPH_DERIVED_LINK_EDGE_NOT_FULL_CLOSURE\n' "$link_rc" > "$E/link-status.txt"
 stage=elf_inventory
 readelf -W -h -l -d --dyn-syms "$OUT/libjingle_peerconnection_so.so" > "$E/elf-readelf.txt"
 python3 "$KENATO/scripts/inspect_upstream_webrtc_aar.py" \
   "$ROOT/output/libwebrtc.aar" "$OUT" "$E/aar-inventory.json"
 # Verify internal Java class closure independently from the JNI/ELF inventory.
 stage=java_closure
+java_rc=0
 python3 "$KENATO/scripts/verify_upstream_webrtc_java.py" \
-  "$ROOT/output/libwebrtc.aar" "$E/java-class-closure.json"
+  "$ROOT/output/libwebrtc.aar" "$E/java-class-closure.json" || java_rc=$?
+printf '%s\n' "$java_rc" > "$E/java-closure-exit-code.txt"
 stage=final_gates
 test "$license_count" -gt 0
 git diff --binary HEAD -- | cmp - "$E/actual-source.patch"
@@ -143,6 +181,8 @@ case "$grep_status" in
   1) ;;
   *) echo "G722 graph inspection failed; stop." >&2; exit "$grep_status" ;;
 esac
+test "$link_rc" -eq 0
+test "$java_rc" -eq 0
 stage=complete
 printf '%s\n' 'BUILT_STATIC_CANDIDATE_ONLY; no native, license, CVE or release approval.' > "$E/result.txt"
 # The unapproved AAR stays on this ephemeral runner. Only evidence is uploaded.

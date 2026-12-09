@@ -9,6 +9,8 @@ on:
       - 'scripts/inspect_upstream_webrtc_aar.py'
       - 'scripts/verify_upstream_webrtc_java.py'
       - 'scripts/test_verify_upstream_webrtc_java.py'
+      - 'scripts/capture_m5_m160_link_evidence.py'
+      - 'scripts/test_capture_m5_m160_link_evidence.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
 
 permissions: {}
@@ -37,6 +39,7 @@ jobs:
           bash -n scripts/build_upstream_webrtc_android.sh
           python3 -m py_compile scripts/inspect_upstream_webrtc_aar.py scripts/verify_upstream_webrtc_java.py
           python3 scripts/test_verify_upstream_webrtc_java.py
+          python3 scripts/test_capture_m5_m160_link_evidence.py
 
       - name: Prepare disposable hosted runner
         run: |
