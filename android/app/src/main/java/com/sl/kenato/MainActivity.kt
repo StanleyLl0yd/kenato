@@ -49,6 +49,7 @@ import com.sl.kenato.call.VoiceCallEventKind
 import com.sl.kenato.call.VoiceCallPhase
 import com.sl.kenato.session.M5SessionSetupStatus
 import com.sl.kenato.ui.theme.KenatoTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -147,7 +148,11 @@ private fun KenatoApp(
     ) { uri ->
         val request = requestedVoicePhoto
         requestedVoicePhoto = null
-        if (uri != null && request != null) {
+        if (uri != null && request != null &&
+            !M5VoiceUiSnapshotGuard.requiresStorageSetup(
+                context.packageName == "com.sl.kenato.m160voice", controller.state,
+            ) && requestedScreen == "Contacts"
+        ) {
             selectedVoicePhoto = VoicePhotoSelection(uri, request)
         }
     }
@@ -212,53 +217,60 @@ private fun KenatoApp(
         voicePhotoError = null
     }
 
+    fun mayApplyPhotoSelection(selection: VoicePhotoSelection): Boolean {
+        val current = controller.state
+        if (!M5VoiceUiSnapshotGuard.mayApplyPhotoResult(
+                context.packageName == "com.sl.kenato.m160voice", current,
+                requestedScreen == "Contacts", selectedVoicePhoto === selection,
+            )
+        ) return false
+        return selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE ||
+            M5VoiceUiSnapshotGuard.mayApplyImportedVoiceQr(
+                selection.request.peerId,
+                current.selectedPeerIdentityId,
+                selection.request.consentResetEpoch,
+                current.voiceConsentResetEpoch,
+                current.busy,
+            )
+    }
+
     LaunchedEffect(selectedVoicePhoto) {
         val selection = selectedVoicePhoto ?: return@LaunchedEffect
         try {
             val value = withContext(Dispatchers.IO) {
                 VoiceCapabilityQrPhotoReader.read(context, selection.uri, selection.request.kind)
             }
-            // Ignore stale picker results after a contact or navigation change.
-            val inviteTarget = selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE &&
-                selectedScreen == "Contacts"
-            val voiceTarget = selection.request.kind != VoiceCapabilityQrPhotoKind.INVITE &&
-                M5VoiceUiSnapshotGuard.mayApplyImportedVoiceQr(
-                    selection.request.peerId,
-                    controller.state.selectedPeerIdentityId,
-                    selection.request.consentResetEpoch,
-                    controller.state.voiceConsentResetEpoch,
-                    controller.state.busy,
-                )
-            if (inviteTarget || voiceTarget) {
+            // Read current navigation, storage and selection, not the pre-decode snapshot.
+            if (mayApplyPhotoSelection(selection)) {
                 when (selection.request.kind) {
                     VoiceCapabilityQrPhotoKind.INVITE -> {
                         inviteInput = value
                         invitePhotoError = null
                     }
-                    VoiceCapabilityQrPhotoKind.CHALLENGE -> voiceChallengeInput = value
-                    VoiceCapabilityQrPhotoKind.PROOF -> voiceProofInput = value
+                    VoiceCapabilityQrPhotoKind.CHALLENGE -> {
+                        voiceChallengeInput = value
+                        voicePhotoError = null
+                    }
+                    VoiceCapabilityQrPhotoKind.PROOF -> {
+                        voiceProofInput = value
+                        voicePhotoError = null
+                    }
                 }
-                if (voiceTarget) voicePhotoError = null
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             // Never echo malicious QR text or private content-provider URI into UI/logs.
-            if (selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE &&
-                selectedScreen == "Contacts"
-            ) {
-                invitePhotoError = "The image does not contain a valid Kenato invitation QR."
-            } else if (selection.request.kind != VoiceCapabilityQrPhotoKind.INVITE &&
-                M5VoiceUiSnapshotGuard.mayApplyImportedVoiceQr(
-                    selection.request.peerId,
-                    controller.state.selectedPeerIdentityId,
-                    selection.request.consentResetEpoch,
-                    controller.state.voiceConsentResetEpoch,
-                    controller.state.busy,
-                )
-            ) {
-                voicePhotoError = "The selected image has no readable matching Kenato voice QR."
+            if (mayApplyPhotoSelection(selection)) {
+                if (selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE) {
+                    invitePhotoError = "The image does not contain a valid Kenato invitation QR."
+                } else {
+                    voicePhotoError = "The selected image has no readable matching Kenato voice QR."
+                }
             }
         } finally {
-            selectedVoicePhoto = null
+            // A cancelled older decode must not clear a newer selection.
+            if (selectedVoicePhoto === selection) selectedVoicePhoto = null
         }
     }
 

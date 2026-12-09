@@ -22,6 +22,27 @@ class M5VoiceUiSnapshotGuardTest {
     }
 
     @Test
+    fun photoDecodeCannotRestoreQrAfterStorageLossNavigationOrReplacement() {
+        val ready = M45AcceptanceUiState()
+        fun admitted(state: M45AcceptanceUiState, contacts: Boolean = true, same: Boolean = true) =
+            M5VoiceUiSnapshotGuard.mayApplyPhotoResult(true, state, contacts, same)
+        assertEquals(true, admitted(ready))
+        assertFalse(admitted(ready, contacts = false))
+        assertFalse(admitted(ready, same = false))
+        assertFalse(admitted(ready.copy(storageUnavailable = true)))
+        assertFalse(admitted(ready.copy(recoveryRestartRequired = true)))
+        for (status in com.sl.kenato.session.M5SessionSetupStatus.entries) {
+            assertEquals(status == com.sl.kenato.session.M5SessionSetupStatus.READY,
+                admitted(ready.copy(sessionSetupStatus = status)))
+        }
+        // Default M4 navigation remains available; stale selections are still fenced.
+        assertEquals(true, M5VoiceUiSnapshotGuard.mayApplyPhotoResult(
+            false, ready.copy(storageUnavailable = true), true, true,
+        ))
+        assertFalse(M5VoiceUiSnapshotGuard.mayApplyPhotoResult(false, ready, true, false))
+    }
+
+    @Test
     fun storageLossRedactsPrivateSnapshotButPreservesUiAndResetFences() {
         val current = M45AcceptanceUiState(
             serviceOrigin = "https://example.test",

@@ -15,6 +15,15 @@ internal object M5VoiceUiSnapshotGuard {
         candidate && (state.storageUnavailable || state.recoveryRestartRequired ||
             state.sessionSetupStatus != com.sl.kenato.session.M5SessionSetupStatus.READY)
 
+    /** Async decode results (including errors) belong only to the current
+     * selection and accessible Contacts screen. Check live state after I/O. */
+    fun mayApplyPhotoResult(
+        candidate: Boolean,
+        current: M45AcceptanceUiState,
+        contactsScreen: Boolean,
+        currentSelection: Boolean,
+    ): Boolean = contactsScreen && currentSelection && !requiresStorageSetup(candidate, current)
+
     /**
      * A picked QR image belongs to the same pinned peer AND the same local approval
      * generation. Resetting consent must fence a picker callback or decode that
