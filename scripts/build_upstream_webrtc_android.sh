@@ -183,6 +183,11 @@ case "$grep_status" in
 esac
 test "$link_rc" -eq 0
 test "$java_rc" -eq 0
+stage=notice_package
+# Candidate packaging for the existing Kenato notice path only. No redistribution.
+python3 "$KENATO/scripts/package_upstream_webrtc_notice.py" \
+  "$ROOT/output/libwebrtc.aar" "$ROOT/output/LICENSE.md" \
+  "$ROOT/output/kenato-upstream-local.aar" "$E/derived-aar-inventory.json"
 stage=complete
 printf '%s\n' 'BUILT_STATIC_CANDIDATE_ONLY; no native, license, CVE or release approval.' > "$E/result.txt"
 # The unapproved AAR stays on this ephemeral runner. Only evidence is uploaded.
