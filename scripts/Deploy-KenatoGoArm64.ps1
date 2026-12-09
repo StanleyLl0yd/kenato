@@ -27,7 +27,10 @@ $ErrorActionPreference = 'Stop'
 $sourceSha = 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d'
 $expectedZipSha = 'f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b'
 $expectedElfSha = '445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8'
-$expectedRootHelperSha = '7a462991aca36b983cd4c21400de43dd444e594272b0819e99144557a8d6e1ac'
+$expectedRootHelperSha = '6b65de502b431d4add4f881f5350d499f59c5ca8ffa414ac1d5f8bd23c0cd9d6'
+if ($Apply -and $sourceSha -ceq 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d') {
+    throw 'Deployment disabled pending a newly reviewed main artifact.'
+}
 $zipSha = (Get-FileHash -LiteralPath $ArtifactZip -Algorithm SHA256).Hash.ToLowerInvariant()
 
 if ($zipSha -cne $expectedZipSha) {
