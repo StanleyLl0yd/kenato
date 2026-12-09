@@ -364,6 +364,8 @@ internal object M5SessionMigrationProbe {
                 val finished = recoveryStorage(failKey = false, failFile = false)
                 check(!finished.pending() && !finished.keysRemain() && !finished.stateRemains())
                 pass("M09")
+                // The same lease is retained: never reopen a closed process-lifetime lease.
+                M5FullRecoveryProbe.run(context, lease, begin, pass)
             } finally {
                 keysToErase.forEach { it.fill(0) }
             }

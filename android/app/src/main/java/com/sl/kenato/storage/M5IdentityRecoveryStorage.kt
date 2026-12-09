@@ -1,6 +1,8 @@
 package com.sl.kenato.storage
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
@@ -54,9 +56,14 @@ internal object M5RecoveryInventory {
 /** Candidate-only adapter. The pending marker is in Keystore, not in rollbackable files.
  * No operation is reachable from a link, background event, or the published M4 app.
  * The caller must fence the process gate and explicitly confirm identity and data loss. */
-internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoveryStorage {
-    private val app = context.applicationContext
-    init { require(app.packageName == PACKAGE) }
+internal class M5IdentityRecoveryStorage private constructor(
+    private val app: Context,
+    private val afterKeyRetired: (() -> Unit)?,
+    private val afterFileRemoved: (() -> Unit)?,
+) : KeyFirstRecoveryStorage {
+    constructor(context: Context) : this(context.applicationContext, null, null) {
+        require(app.packageName == PACKAGE)
+    }
 
     override fun pending(): Boolean = keystore().containsAlias(M5RecoveryInventory.MARKER)
 
@@ -85,6 +92,7 @@ internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoverySto
         for (alias in managed) {
             store.deleteEntry(alias)
             check(!store.containsAlias(alias)) { "Recovery key retirement was not verified" }
+            afterKeyRetired?.invoke()
         }
         check(!keysRemain())
     }
@@ -130,7 +138,9 @@ internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoverySto
         for (name in M5RecoveryInventory.preferences) {
             check(app.deleteSharedPreferences(name)) { "Recovery preferences removal failed" }
         }
-        for (file in paths) Files.deleteIfExists(file.toPath())
+        for (file in paths) {
+            if (Files.deleteIfExists(file.toPath())) afterFileRemoved?.invoke()
+        }
         check(!stateRemains())
     }
 
@@ -149,6 +159,26 @@ internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoverySto
         private const val PACKAGE = "com.sl.kenato.m160voice"
         private const val KEYSTORE = "AndroidKeyStore"
         private fun keystore() = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+
+        /** Only the existing offline test-only UID can exercise injected platform faults.
+         * The ordinary constructor remains candidate-only; production has null hooks. */
+        fun forOfflineProbe(
+            context: Context,
+            afterKeyRetired: (() -> Unit)? = null,
+            afterFileRemoved: (() -> Unit)? = null,
+        ): M5IdentityRecoveryStorage {
+            val app = context.applicationContext
+            require(app.packageName == "com.sl.kenato.m5storageprobe")
+            require(app.applicationInfo.flags and ApplicationInfo.FLAG_TEST_ONLY != 0)
+            for (permission in listOf(
+                "android.permission.INTERNET",
+                "android.permission.RECORD_AUDIO",
+                "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+            )) {
+                require(app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED)
+            }
+            return M5IdentityRecoveryStorage(app, afterKeyRetired, afterFileRemoved)
+        }
 
         fun pendingForCandidate(context: Context): Boolean =
             context.applicationContext.packageName == PACKAGE &&

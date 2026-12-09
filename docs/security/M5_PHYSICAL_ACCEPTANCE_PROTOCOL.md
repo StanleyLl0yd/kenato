@@ -110,7 +110,8 @@ destructive recovery path for blocked startup storage, restricted to a cold
 process with no runtime/session owner ever issued. Test the actual candidate
 adapter, durable Keystore marker, exact managed-key inventory, atomic sidecars,
 preferences, partial key/file failures, and process restart admission; the
-offline M07–M09 session-only probe is not sufficient. If the required injection
+offline M07–M09 session-only probe and R01–R05 full-inventory probe are not
+sufficient for candidate UI/process-death acceptance. If the required injection
 harness or evidence is unavailable, keep P22 BLOCKED. Do not substitute manual
 app-data clearing or relax the criterion. Synthetic JVM results
 cannot substitute for physical outcomes. Never perform destructive cases on the
@@ -132,8 +133,8 @@ multiple devices are attached. Run the existing instrumentation component:
 adb shell am instrument -w com.sl.kenato.m5storageprobe/com.sl.kenato.storage.M45StorageLeaseInstrumentation
 ```
 
-A successful probe requires **all** L01–L05 and M01–M09 to report PASS,
-`storage_lease_probe=PASS`, `session_migration_probe=PASS`, a successful
+A successful probe requires **all** L01–L05, M01–M09 and R01–R05 to report PASS,
+`storage_lease_probe=PASS`, `session_migration_probe=PASS`, `full_recovery_probe=PASS`, a successful
 instrumentation result (`INSTRUMENTATION_CODE: -1`) and successful command exit.
 A lease-only PASS, missing case, cancelled instrumentation or failed command is
 not a migration PASS. Record the fixed case results only. The probe exercises
