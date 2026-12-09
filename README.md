@@ -2,6 +2,8 @@
 
 **Talk freely.**
 
+[Official project page](https://stanleyll0yd.github.io/en/apps/kenato/)
+
 Kenato is a privacy-first mobile app for private 1-to-1 voice calls and simple end-to-end encrypted messaging without phone numbers.
 
 ## Product principles
