@@ -12,6 +12,7 @@ internal class M45StorageLeaseUnavailableException(cause: Exception) :
  * Runtime operations and transport callbacks take this monitor before WSS.
  */
 internal class M45ProcessTransportGate(
+    private val recoveryPending: () -> Boolean = { false },
     private val storageLease: (() -> M45CrossProcessLease)? = null,
 ) {
     @Synchronized
@@ -36,14 +37,62 @@ internal class M45ProcessTransportGate(
     private var generation = 0L
     private var callbacksEnabled = false
     private var poisoned = false
+    private var startupRecoveryPending: Boolean? = null
+    private var recoveryFenced = false
+    private var recoveryCompleted = false
+    private var runtimeIssued = false
+
+    /** Read the durable marker only under the process-lifetime storage lease.
+     * Only the recovery owner can mutate it in this process, after fencing admission. */
+    @Synchronized
+    fun recoveryBlocked(): Boolean {
+        requireStorageLease()
+        if (recoveryFenced) return true
+        return startupRecoveryPending ?: try {
+            recoveryPending().also { startupRecoveryPending = it }
+        } catch (_: Exception) {
+            true // Uncertain marker lookup never permits admission.
+        }
+    }
+
+    @Synchronized
+    fun requireRecoveryIdle() {
+        check(!recoveryBlocked()) { "Explicit storage recovery or process restart required" }
+    }
+
+    @Synchronized
+    fun recordRuntimeIssued() {
+        requireRecoveryIdle()
+        runtimeIssued = true
+    }
+
+    @Synchronized
+    fun restartRequiredAfterRecovery(): Boolean = recoveryCompleted
+
+    /** Destructive recovery is restricted to a cold process that has never issued
+     * a runtime or M3 repository. All regular candidate operations share this monitor. */
+    @Synchronized
+    fun recoverConfirmed(action: () -> Unit) {
+        requireStorageLease()
+        check(!runtimeIssued && activeOwner == null && !poisoned && mutationEpoch % 2L == 0L) {
+            "Force-stop and reopen Kenato before storage recovery"
+        }
+        check(!recoveryCompleted) { "Restart Kenato after storage recovery" }
+        recoveryFenced = true
+        callbacksEnabled = false
+        action()
+        recoveryCompleted = true
+        // Deliberately never un-fence this process, even on success.
+    }
 
     @Synchronized
     fun isAvailable(owner: Any): Boolean =
-        !poisoned && storageAvailable() && (activeOwner == null || activeOwner === owner)
+        !poisoned && storageAvailable() && !recoveryBlocked() && (activeOwner == null || activeOwner === owner)
 
     @Synchronized
     fun requireAvailable(owner: Any) {
         requireStorageLease()
+        requireRecoveryIdle()
         check(!poisoned) { "Process WSS safety state is uncertain" }
         check(activeOwner == null || activeOwner === owner) {
             "Another acceptance runtime owns the process WSS transport"
@@ -80,15 +129,15 @@ internal class M45ProcessTransportGate(
     }
 
     @Synchronized
-    fun isPoisoned(): Boolean = poisoned || !storageAvailable()
+    fun isPoisoned(): Boolean = poisoned || !storageAvailable() || recoveryBlocked()
 
     @Synchronized
     fun captureCallbackPermission(owner: Any): () -> Boolean {
         val capturedGeneration = generation
-        val admitted = !poisoned && storageAvailable() && callbacksEnabled && activeOwner === owner
+        val admitted = !poisoned && storageAvailable() && !recoveryBlocked() && callbacksEnabled && activeOwner === owner
         return {
             synchronized(this) {
-                admitted && !poisoned && storageAvailable() && callbacksEnabled &&
+                admitted && !poisoned && storageAvailable() && !recoveryBlocked() && callbacksEnabled &&
                     activeOwner === owner && generation == capturedGeneration
             }
         }
@@ -123,8 +172,9 @@ internal class M45ProcessTransportGate(
      */
     @Synchronized
     fun <T> localRevocation(action: () -> T): T {
-        // Unlike WSS poison, another process owning storage cannot be bypassed.
+        // Unlike WSS poison, another process owning storage or recovery cannot be bypassed.
         requireStorageLease()
+        requireRecoveryIdle()
         val ownsEpoch = mutationEpoch % 2L == 0L && mutationEpoch < Long.MAX_VALUE - 1L
         if (ownsEpoch) mutationEpoch++ else poison()
         return try {

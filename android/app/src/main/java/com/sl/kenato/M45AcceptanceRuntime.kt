@@ -56,6 +56,7 @@ import com.sl.kenato.messaging.WssMessagingOutboundAdmission
 import com.sl.kenato.messaging.SerializedMessagingRetryScheduler
 import com.sl.kenato.messaging.SerializedMessagingSocketFactory
 import com.sl.kenato.storage.M45CrossProcessLease
+import com.sl.kenato.storage.M5IdentityRecoveryStorage
 import com.sl.kenato.storage.ProcessLocalOwnerRegistry
 import com.sl.kenato.session.EstablishedSession
 import com.sl.kenato.session.LocalSessionRepository
@@ -172,7 +173,7 @@ internal fun processTransportGate(context: Context): M45ProcessTransportGate =
     context.applicationContext.noBackupFilesDir.canonicalFile.let { directory ->
         processTransportGates.getOrCreate(directory.path) {
             val lease by lazy { M45CrossProcessLease.shared(directory) }
-            M45ProcessTransportGate { lease }
+            M45ProcessTransportGate(recoveryPending = { M5IdentityRecoveryStorage.pendingForCandidate(context) }) { lease }
         }
     }
 
@@ -363,6 +364,7 @@ internal class M45AcceptanceRuntime(
             val appContext = context.applicationContext
             val processGate = processTransportGate(appContext)
             processGate.requireStorageLease()
+            processGate.recordRuntimeIssued()
             val ownerToken = Any()
             val identityRepository = LocalIdentityRepository.create(appContext)
             val contactRepository = ContactRepository.create(appContext, serviceOrigin)

@@ -999,6 +999,9 @@ internal class LocalSessionRepository(
         fun create(context: Context): LocalSessionRepository {
             val applicationContext = context.applicationContext
             val storageDirectory = applicationContext.noBackupFilesDir.canonicalFile
+            if (applicationContext.packageName == "com.sl.kenato.m160voice") {
+                com.sl.kenato.processTransportGate(applicationContext).recordRuntimeIssued()
+            }
             return applicationOwners.getOrCreate(storageDirectory.path) {
                 M5SessionStorage.forCandidate(applicationContext)?.repository()
                     ?: LocalSessionRepository(

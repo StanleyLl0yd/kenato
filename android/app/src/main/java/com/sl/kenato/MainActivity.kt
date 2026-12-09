@@ -116,6 +116,7 @@ private fun KenatoApp(
     val state = controller.state
     val context = LocalContext.current
     var confirmStorageUpgrade by remember { mutableStateOf<M5SessionSetupStatus?>(null) }
+    var confirmIdentityRecovery by remember { mutableStateOf(false) }
     var originInput by rememberSaveable { mutableStateOf(state.serviceOrigin) }
     // Invitations and unsent E2EE drafts must not enter Android SavedState plaintext.
     var inviteInput by remember { mutableStateOf("") }
@@ -365,7 +366,38 @@ private fun KenatoApp(
                 }
             } else if (state.sessionSetupStatus == M5SessionSetupStatus.RECOVERY_REQUIRED) {
                 AcceptanceSection(title = "Secure storage unavailable") {
-                    Text("Session storage is inconsistent. Messaging and calls are blocked. No keys or data will be reset automatically.")
+                    Text(if (state.recoveryRestartRequired) {
+                        "Recovery completed. Force-stop and reopen Kenato before setting up a new identity."
+                    } else {
+                        "Session storage is inconsistent. Messaging and calls are blocked. No keys or data will be reset automatically."
+                    })
+                }
+            }
+            if (context.packageName == "com.sl.kenato.m160voice" &&
+                !state.recoveryRestartRequired &&
+                state.sessionSetupStatus in setOf(M5SessionSetupStatus.RECOVERY_REQUIRED, M5SessionSetupStatus.RETIREMENT_REQUIRED)
+            ) {
+                AcceptanceSection(title = "Destructive local recovery") {
+                    Text("This is a last resort. It removes the local identity, contacts, conversations, call approvals and setup. If Kenato has opened a runtime, force-stop and reopen it before recovery.")
+                    Button(onClick = { confirmIdentityRecovery = true }, enabled = !state.busy) {
+                        Text("Recover by deleting local data")
+                    }
+                }
+                if (confirmIdentityRecovery) {
+                    AlertDialog(
+                        onDismissRequest = { confirmIdentityRecovery = false },
+                        title = { Text("Permanently delete local identity and data?") },
+                        text = { Text("Your contacts must pair with a new identity. All local messages, keys, call approvals and settings will be lost. This cannot be undone. Kenato will not create a replacement identity automatically.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmIdentityRecovery = false
+                                controller.recoverLocalIdentity()
+                            }) { Text("Delete permanently") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmIdentityRecovery = false }) { Text("Cancel") }
+                        },
+                    )
                 }
             }
             val confirmedStatus = confirmStorageUpgrade
