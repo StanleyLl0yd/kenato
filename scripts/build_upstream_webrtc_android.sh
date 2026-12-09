@@ -98,25 +98,16 @@ check_eq third_party_HEAD "$(git -C third_party rev-parse HEAD)" 25b02f67ef06630
 check_eq upstream_sdk_preimage "$(git hash-object sdk/android/BUILD.gn)" "$(git rev-parse HEAD:sdk/android/BUILD.gn)"
 check_eq upstream_jni_zero_preimage "$(git hash-object third_party/jni_zero/BUILD.gn)" "$(git -C third_party rev-parse HEAD:jni_zero/BUILD.gn)"
 git -C third_party diff --exit-code HEAD --
-# Apply only the two exact build-only hunks; no fuzzy/three-way recovery.
-git apply --check --include=sdk/android/BUILD.gn "$jni_patch" 2>&1 | tee "$E/sdk-patch-check.txt"
-git -C third_party apply --check -p2 --include=jni_zero/BUILD.gn "$jni_patch" 2>&1 | tee "$E/jni-zero-patch-check.txt"
-git apply --include=sdk/android/BUILD.gn "$jni_patch"
-git -C third_party apply -p2 --include=jni_zero/BUILD.gn "$jni_patch"
-# The inverse must apply and must reproduce the exact committed inputs.
-git apply --reverse --check --include=sdk/android/BUILD.gn "$jni_patch"
-git -C third_party apply --reverse --check -p2 --include=jni_zero/BUILD.gn "$jni_patch"
+# The vendor SDK hunk was based on its already patched GN file; it does not
+# apply to pristine M160. Adapt only its build logic, keeping upstream deps.
+cp sdk/android/BUILD.gn "$E/upstream-sdk-BUILD.gn"
+cp third_party/jni_zero/BUILD.gn "$E/upstream-jni-zero-BUILD.gn"
+python3 "$KENATO/scripts/adapt_upstream_webrtc_jni.py" \
+  --sdk sdk/android/BUILD.gn --jni third_party/jni_zero/BUILD.gn \
+  2>&1 | tee "$E/jni-adaptation.txt"
 sdk_post="$(git hash-object sdk/android/BUILD.gn)"
 jni_post="$(git hash-object third_party/jni_zero/BUILD.gn)"
 printf 'sdk_postimage=%s\njni_zero_postimage=%s\n' "$sdk_post" "$jni_post" | tee -a "$E/jni-patch-identities.txt"
-git apply --reverse --include=sdk/android/BUILD.gn "$jni_patch"
-git -C third_party apply --reverse -p2 --include=jni_zero/BUILD.gn "$jni_patch"
-check_eq sdk_reversed "$(git hash-object sdk/android/BUILD.gn)" "$(git rev-parse HEAD:sdk/android/BUILD.gn)"
-check_eq jni_zero_reversed "$(git hash-object third_party/jni_zero/BUILD.gn)" "$(git -C third_party rev-parse HEAD:jni_zero/BUILD.gn)"
-git apply --include=sdk/android/BUILD.gn "$jni_patch"
-git -C third_party apply -p2 --include=jni_zero/BUILD.gn "$jni_patch"
-check_eq sdk_reapplied "$(git hash-object sdk/android/BUILD.gn)" "$sdk_post"
-check_eq jni_zero_reapplied "$(git hash-object third_party/jni_zero/BUILD.gn)" "$jni_post"
 test "$(git -C third_party diff --name-only HEAD --)" = jni_zero/BUILD.gn
 git diff --binary HEAD -- > "$E/actual-source.patch"
 git -C third_party diff --binary HEAD -- > "$E/actual-third-party.patch"

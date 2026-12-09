@@ -13,6 +13,8 @@ on:
       - 'scripts/test_capture_m5_m160_link_evidence.py'
       - 'scripts/package_upstream_webrtc_notice.py'
       - 'scripts/test_package_upstream_webrtc_notice.py'
+      - 'scripts/adapt_upstream_webrtc_jni.py'
+      - 'scripts/test_adapt_upstream_webrtc_jni.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
       - 'docs/development/research/m160-android-jni-packaging.*'
 
@@ -44,6 +46,7 @@ jobs:
           python3 scripts/test_verify_upstream_webrtc_java.py
           python3 scripts/test_capture_m5_m160_link_evidence.py
           python3 scripts/test_package_upstream_webrtc_notice.py
+          python3 scripts/test_adapt_upstream_webrtc_jni.py
 
       - name: Prepare disposable hosted runner
         run: |
