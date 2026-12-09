@@ -214,6 +214,7 @@ jobs:
           grep -F android.permission.RECORD_AUDIO "$RUNNER_TEMP/m160-permissions.txt"
           if grep -F android.permission.FOREGROUND_SERVICE_MICROPHONE "$RUNNER_TEMP/m160-permissions.txt"; then exit 1; fi
           python3 - "$apk" "$aar" android/app/build/outputs/apk/debug/app-debug.apk <<'PY'
+          import hashlib
           import sys
           import zipfile
           with zipfile.ZipFile(sys.argv[1]) as candidate, zipfile.ZipFile(sys.argv[2]) as vendor, zipfile.ZipFile(sys.argv[3]) as baseline:
@@ -225,7 +226,21 @@ jobs:
               for name in sorted(shared):
                   assert baseline.namelist().count(name) == 1, name
                   assert candidate.read(name) == baseline.read(name), name
-              assert candidate.read("assets/kenato/licenses/m160/NOTICE.txt") == vendor.read("META-INF/NOTICE")
+              # Bind the actual candidate APK to the exact ELF covered by #172 evidence.
+              vendor_elf = "jni/arm64-v8a/libjingle_peerconnection_so.so"
+              candidate_elf = prefix + "libjingle_peerconnection_so.so"
+              assert vendor.namelist().count(vendor_elf) == 1, vendor_elf
+              assert vendor.getinfo(vendor_elf).file_size <= 64 * 1024 * 1024
+              assert candidate.getinfo(candidate_elf).file_size == vendor.getinfo(vendor_elf).file_size
+              native = vendor.read(vendor_elf)
+              assert hashlib.sha256(native).hexdigest() == "c1698ac13b354f401082d1a18bcb550e2a2cd1e28ee344b0dfc064c5ae177d2b"
+              assert candidate.read(candidate_elf) == native, candidate_elf
+              candidate_notice = "assets/kenato/licenses/m160/NOTICE.txt"
+              vendor_notice = "META-INF/NOTICE"
+              assert candidate.namelist().count(candidate_notice) == vendor.namelist().count(vendor_notice) == 1
+              assert candidate.getinfo(candidate_notice).file_size == vendor.getinfo(vendor_notice).file_size == 202764
+              assert candidate.read(candidate_notice) == vendor.read(vendor_notice)
+              print("M160 candidate ELF and NOTICE match pinned producer bytes; not native approval.")
           PY
           python3 scripts/verify_native_notices.py \
             android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt "$apk"
