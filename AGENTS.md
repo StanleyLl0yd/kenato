@@ -26,6 +26,14 @@ Do not silently resolve a conflict by inventing a new product, protocol, cryptog
 
 For security-sensitive conflicts, preserve the stricter existing invariant and make the conflict explicit.
 
+## Single-maintainer review policy
+
+Owner decision (2026-12-09): a separate or independent reviewer, third-party approval, or separate review account is no longer a mandatory gate for Kenato. The implementing agent may perform and document its own technical, security, native-binary and license-compliance review. This policy supersedes earlier mandatory reviewer-independence or independent-signoff wording in existing ADRs, milestone contracts, PRs and issues; historical evidence is unchanged.
+
+Review the exact proposed changes, relevant risks and actual evidence; fix blocking findings and record the result on the PR or tracker before protected integration. Reuse valid unchanged evidence. Do not fabricate an independent approval, use a second account to simulate one, or equate green CI with security or license clearance. External advice is optional, not a routine approval requirement.
+
+This changes reviewer eligibility only. All existing substantive security/privacy/cryptographic invariants, exact-native provenance and CVE applicability evidence, redistribution obligations, required CI, branch protections, full repository-wide audit and verification, physical-device acceptance, signing, production authorization and release gates remain in force. Missing evidence, unresolved blocking findings or inaccessible required operations remain blockers; no unreviewed installation or production activation is authorized. Independent measurements, source corroboration and post-merge exact-main checks remain required where specified.
+
 ## Project
 
 Kenato is a privacy-first mobile communication app focused on 1-to-1 voice calls and minimal end-to-end encrypted messaging.
