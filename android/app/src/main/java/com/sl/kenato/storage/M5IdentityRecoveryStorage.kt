@@ -43,7 +43,7 @@ internal object M5RecoveryInventory {
 
     fun managedAliases(aliases: List<String>): List<String> {
         check(aliases.size <= 1024) { "Unexpected recovery alias inventory" }
-        val managed = aliases.filter { it in fixedKeys || epochPrefixes.any(it::startsWith) }
+        val managed = aliases.filter { alias -> alias in fixedKeys || epochPrefixes.any { alias.startsWith(it) } }
         check(aliases.none { it.startsWith("com.sl.kenato.") && it != MARKER && it !in managed }) {
             "Unrecognized Kenato key; recovery is blocked"
         }
@@ -79,6 +79,7 @@ internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoverySto
 
     override fun retireKeys() {
         check(pending())
+        requireKnownStateInventory()
         val store = keystore()
         val managed = M5RecoveryInventory.managedAliases(store.aliases().toList())
         for (alias in managed) {
@@ -101,16 +102,31 @@ internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoverySto
         }
     }
 
-    override fun removeState() {
-        check(pending() && !keysRemain())
+    private fun requireKnownStateInventory() {
         val paths = statePaths()
-        // Fail before file mutation on non-regular or inaccessible expected entries.
+        val known = paths.map { it.absolutePath }.toSet()
+        val directories = listOf(app.noBackupFilesDir, File(app.applicationInfo.dataDir, "shared_prefs"))
+        for (directory in directories) {
+            if (Files.notExists(directory.toPath(), NOFOLLOW_LINKS)) continue
+            check(Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) { "Unexpected recovery directory type" }
+            val entries = checkNotNull(directory.listFiles()) { "Recovery inventory unavailable" }
+            check(entries.none {
+                it.name.startsWith("kenato_") && it.absolutePath !in known &&
+                    !(directory == app.noBackupFilesDir && it.name == M45CrossProcessLease.LOCK_FILE_NAME)
+            }) { "Unrecognized Kenato state; recovery is blocked" }
+        }
         for (file in paths) {
             val path = file.toPath()
             check(Files.notExists(path, NOFOLLOW_LINKS) || Files.isRegularFile(path, NOFOLLOW_LINKS)) {
                 "Unexpected recovery state file type"
             }
         }
+    }
+
+    override fun removeState() {
+        check(pending() && !keysRemain())
+        requireKnownStateInventory()
+        val paths = statePaths()
         for (name in M5RecoveryInventory.preferences) {
             check(app.deleteSharedPreferences(name)) { "Recovery preferences removal failed" }
         }
@@ -118,8 +134,9 @@ internal class M5IdentityRecoveryStorage(context: Context) : KeyFirstRecoverySto
         check(!stateRemains())
     }
 
-    override fun stateRemains(): Boolean = statePaths().any {
-        !Files.notExists(it.toPath(), NOFOLLOW_LINKS)
+    override fun stateRemains(): Boolean {
+        requireKnownStateInventory()
+        return statePaths().any { !Files.notExists(it.toPath(), NOFOLLOW_LINKS) }
     }
 
     override fun clearPending() {

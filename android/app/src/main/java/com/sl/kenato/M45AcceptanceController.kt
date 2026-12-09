@@ -125,12 +125,12 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
                 synchronized(processGate) {
                     processGate.requireStorageLease()
                     if (
-                    sessionSetupStatus() == M5SessionSetupStatus.READY &&
-                    preferences.getBoolean(KEY_MESSAGING_ENABLED, false) &&
-                    preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty().isNotBlank() &&
-                    identityRepository.current() != null
-                ) {
-                    requireRuntime().startMessaging()
+                        sessionSetupStatus() == M5SessionSetupStatus.READY &&
+                        preferences.getBoolean(KEY_MESSAGING_ENABLED, false) &&
+                        preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty().isNotBlank() &&
+                        identityRepository.current() != null
+                    ) {
+                        requireRuntime().startMessaging()
                     }
                 }
                 val snapshot = buildSnapshot().copy(voiceUiEpoch = requestEpoch)
@@ -328,21 +328,30 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             }
         }
 
-    fun recoverLocalIdentity() = launchOperation(
-        "Local recovery completed; force-stop and reopen Kenato before setup",
-        requiresReadyStorage = false,
-        allowedDuringRecovery = true,
-    ) {
-        check(voiceCandidate && foreground) { "Recovery requires explicit foreground confirmation" }
-        val status = buildSnapshot().sessionSetupStatus
-        check(status == M5SessionSetupStatus.RECOVERY_REQUIRED || status == M5SessionSetupStatus.RETIREMENT_REQUIRED) {
-            "No eligible storage recovery"
-        }
-        check(runtime == null) { "Force-stop and reopen Kenato before recovery" }
-        processGate.recoverConfirmed {
-            clearEphemeralVoiceQr()
-            voiceConsentResetEpoch++
-            KeyFirstRecovery(M5IdentityRecoveryStorage(appContext), processGate::requireStorageLease).executeConfirmed()
+    fun recoverLocalIdentity() {
+        val confirmedEpoch = state.voiceUiEpoch
+        launchOperation(
+            "Local recovery completed; force-stop and reopen Kenato before setup",
+            requiresReadyStorage = false,
+            allowedDuringRecovery = true,
+        ) {
+            check(voiceCandidate && foreground && state.voiceUiEpoch == confirmedEpoch) {
+                "Recovery requires a current foreground confirmation"
+            }
+            val status = buildSnapshot().sessionSetupStatus
+            check(status == M5SessionSetupStatus.RECOVERY_REQUIRED || status == M5SessionSetupStatus.RETIREMENT_REQUIRED) {
+                "No eligible storage recovery"
+            }
+            check(runtime == null) { "Force-stop and reopen Kenato before recovery" }
+            processGate.recoverConfirmed {
+                clearEphemeralVoiceQr()
+                voiceConsentResetEpoch++
+                try {
+                    KeyFirstRecovery(M5IdentityRecoveryStorage(appContext), processGate::requireStorageLease).executeConfirmed()
+                } catch (error: Exception) {
+                    throw IllegalStateException("Local recovery incomplete; storage remains blocked", error)
+                }
+            }
         }
     }
 

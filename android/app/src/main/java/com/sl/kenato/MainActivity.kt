@@ -116,7 +116,7 @@ private fun KenatoApp(
     val state = controller.state
     val context = LocalContext.current
     var confirmStorageUpgrade by remember { mutableStateOf<M5SessionSetupStatus?>(null) }
-    var confirmIdentityRecovery by remember { mutableStateOf(false) }
+    var confirmIdentityRecovery by remember(state.voiceUiEpoch, state.sessionSetupStatus) { mutableStateOf(false) }
     var originInput by rememberSaveable { mutableStateOf(state.serviceOrigin) }
     // Invitations and unsent E2EE drafts must not enter Android SavedState plaintext.
     var inviteInput by remember { mutableStateOf("") }

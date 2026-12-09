@@ -104,10 +104,15 @@ KAE2 does not establish freshness of legacy pre-import KNS3 metadata. Interrupte
 legacy retirement can be completed only after the old wrapping alias is absent,
 with an authenticated committed destination, explicit foreground confirmation and
 validated residual source. Mixed namespaces and other uncertain states fail closed.
-P22 retains its key-first recovery requirement: the limited retirement-completion
-path is not a general destructive identity-recovery implementation. If the required
-recovery path or harness is unavailable, keep the relevant case BLOCKED; do not
-substitute manual app-data clearing or relax the criterion. Synthetic JVM results
+P22 retains its key-first recovery requirement. The limited retirement-completion
+path is not general recovery. The isolated M160 candidate now has an explicit
+destructive recovery path for blocked startup storage, restricted to a cold
+process with no runtime/session owner ever issued. Test the actual candidate
+adapter, durable Keystore marker, exact managed-key inventory, atomic sidecars,
+preferences, partial key/file failures, and process restart admission; the
+offline M07–M09 session-only probe is not sufficient. If the required injection
+harness or evidence is unavailable, keep P22 BLOCKED. Do not substitute manual
+app-data clearing or relax the criterion. Synthetic JVM results
 cannot substitute for physical outcomes. Never perform destructive cases on the
 only copy of a real user account.
 

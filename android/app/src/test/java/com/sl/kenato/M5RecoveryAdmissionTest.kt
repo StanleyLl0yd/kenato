@@ -16,7 +16,7 @@ class M5RecoveryAdmissionTest {
         assertTrue(gate.recoveryBlocked())
         assertFalse(gate.isAvailable(owner))
         assertThrows(IllegalStateException::class.java) { gate.claim(owner) }
-        assertThrows(IllegalStateException::class.java) { gate.localRevocation { error("must not run") } }
+        assertThrows(IllegalStateException::class.java) { gate.localRevocation { throw AssertionError("must not run") } }
         assertThrows(IllegalStateException::class.java) { gate.recordRuntimeIssued() }
         gate.recoverConfirmed { pending = false }
         assertTrue(gate.restartRequiredAfterRecovery())
@@ -40,10 +40,10 @@ class M5RecoveryAdmissionTest {
     fun priorRuntimeOrActiveOwnerForbidsDestruction() {
         val issued = M45ProcessTransportGate()
         issued.recordRuntimeIssued()
-        assertThrows(IllegalStateException::class.java) { issued.recoverConfirmed { error("must not run") } }
+        assertThrows(IllegalStateException::class.java) { issued.recoverConfirmed { throw AssertionError("must not run") } }
         val active = M45ProcessTransportGate()
         active.claim(Any())
-        assertThrows(IllegalStateException::class.java) { active.recoverConfirmed { error("must not run") } }
+        assertThrows(IllegalStateException::class.java) { active.recoverConfirmed { throw AssertionError("must not run") } }
     }
 
     @Test
@@ -63,7 +63,15 @@ class M5RecoveryAdmissionTest {
         assertThrows(IllegalStateException::class.java) {
             M5RecoveryInventory.managedAliases(listOf("com.sl.kenato.unknown"))
         }
-        assertEquals(7, M5RecoveryInventory.atomicFiles.size)
-        assertEquals(4, M5RecoveryInventory.preferences.size)
+        assertEquals(setOf(
+            "kenato_session_v1.state", "kenato_session_epoch_v1.state",
+            "kenato_m5_voice_capabilities_v1.enc", "kenato_m5_voice_events_v1.enc",
+            "kenato_m5_dispatch_epoch_v1.bin", "kenato_voice_replay_v1.state",
+            "kenato_conversation_history_v1.state",
+        ), M5RecoveryInventory.atomicFiles.toSet())
+        assertEquals(setOf(
+            "kenato_identity_v1", "kenato_contact_v1",
+            "kenato_m45_acceptance_v1", "kenato_m45_diagnostics_v1",
+        ), M5RecoveryInventory.preferences.toSet())
     }
 }
