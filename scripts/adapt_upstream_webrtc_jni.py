@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build-only adaptation of the attributed JNI packaging patch to pristine M160."""
 import argparse
-import hashlib
+import subprocess
 from pathlib import Path
 import re
 
@@ -20,8 +20,16 @@ GEN = re.compile(r'^generate_jni\("generate_jni"\) \{\n(?P<body>.*?)^\}\n', re.M
 
 
 def git_blob(data):
-    return hashlib.sha1(b"blob " + str(len(data)).encode("ascii") + b"\0" + data,
-                        usedforsecurity=False).hexdigest()
+    # Git object IDs are repository-format identifiers, not Kenato signatures.
+    # Delegate their calculation to Git, which also has collision detection.
+    result = subprocess.run(
+        ["git", "hash-object", "--stdin"], input=data, capture_output=True,
+        check=True, timeout=30,
+    )
+    value = result.stdout.decode("ascii", "strict").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError("Unexpected Git object format")
+    return value
 
 
 def only(pattern, source, label):
