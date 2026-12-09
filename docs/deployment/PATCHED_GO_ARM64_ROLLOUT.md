@@ -17,8 +17,11 @@ refs; its checkout is checked against
 ELF architecture, build metadata, clean tree and SHA-256 verification must
 all pass before artifact upload.
 
-The Actions ZIP contains the Linux ARM64 binary, `SHA256SUMS`,
-`GO_BUILD_INFO.txt` and `PROVENANCE.txt`. It is an **unsigned, temporary
+The new Actions ZIP contains exactly five files: the Linux ARM64 binary,
+`SHA256SUMS`, `GO_BUILD_INFO.txt`, `PROVENANCE.txt`, and
+`THIRD_PARTY_NOTICES.txt`. Verify the notice digest recorded in provenance
+against the actual notice bytes before updating rollout pins. The historical
+four-file ZIP described below is retired. It is an **unsigned, temporary
 build artifact**, not a release or supply-chain attestation. No signing key,
 OCI access credential, deployment operation or SQLite data enters CI.
 
