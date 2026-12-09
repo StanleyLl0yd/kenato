@@ -127,7 +127,7 @@ multiple devices are attached. Run the existing instrumentation component:
 adb shell am instrument -w com.sl.kenato.m5storageprobe/com.sl.kenato.storage.M45StorageLeaseInstrumentation
 ```
 
-A successful probe requires **all** L01–L05 and M01–M06 to report PASS,
+A successful probe requires **all** L01–L05 and M01–M09 to report PASS,
 `storage_lease_probe=PASS`, `session_migration_probe=PASS`, a successful
 instrumentation result (`INSTRUMENTATION_CODE: -1`) and successful command exit.
 A lease-only PASS, missing case, cancelled instrumentation or failed command is
@@ -136,8 +136,12 @@ actual Android lease/Keystore/AtomicFile adapters and synthetic v0.0.4-compatibl
 legacy layout with current native code. M05 restores an older KAE2 file after
 verified epoch retirement and checks read/write denial without key or file
 mutation. M06 restores the pre-import KNS3 file after ratchet advancement and
-checks that neither activation nor retirement completion accepts it. These are
-narrow P21 prerequisites on a disposable UID; it does not prove a real v0.0.4-generated
+checks that neither activation nor retirement completion accepts it. M07–M09 use
+that disposable fixture to exercise a Keystore pending marker, partial key
+retirement failure, file retirement failure after all session keys are absent,
+restored ciphertext denial and explicit completion after reopening adapters.
+These are narrow P21/P22 session prerequisites, not the general production
+identity-recovery path, and do not prove a real v0.0.4-generated
 pickle, a signed same-package upgrade, all process-death paths, KCE2/KDL1 rollback
 or any complete Pxx scenario. Keep unexecuted physical cases BLOCKED. Do not
 reset the published app or export probe state.

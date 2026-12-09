@@ -258,8 +258,100 @@ internal object M5SessionMigrationProbe {
                 check(requireNotNull(epochFile.read()).contentEquals(newestEnvelope))
                 check(requireNotNull(contacts.read()).contentEquals(contactBytes))
                 check(requireNotNull(history.read()).contentEquals(historyBytes))
-                // Retain the rejected synthetic fixture until probe uninstall.
                 pass("M06")
+
+                // P22 session-only prerequisite: all state belongs to this disposable
+                // probe UID. Use a distinct random Keystore namespace for the durable
+                // pending marker; no production identity/reset API is exposed.
+                val markerPrefix = "com.sl.kenato.session.epoch-acceptance.v1." +
+                    randomBytes(16).joinToString("") { "%02x".format(it.toInt() and 0xff) } + "."
+                fun recoveryStorage(failKey: Boolean, failFile: Boolean): KeyFirstRecoveryStorage {
+                    val marker = AndroidKeystoreSessionEpochKeyBackend(markerPrefix)
+                    val old = AndroidSessionPickleKeyBackend(SessionWrappingNamespace.LEGACY)
+                    val fresh = AndroidSessionPickleKeyBackend(SessionWrappingNamespace.EPOCH_BOUND)
+                    val live = AndroidKeystoreSessionEpochKeyBackend()
+                    return object : KeyFirstRecoveryStorage {
+                        override fun pending(): Boolean {
+                            val ids = marker.epochIds()
+                            check(ids.size <= 1)
+                            return ids.isNotEmpty()
+                        }
+
+                        override fun markPending() {
+                            check(marker.epochIds().isEmpty())
+                            marker.createEpoch()
+                        }
+
+                        override fun retireKeys() {
+                            if (old.hasWrappingKey()) old.deleteWrappingKey()
+                            if (fresh.hasWrappingKey()) fresh.deleteWrappingKey()
+                            if (failKey) throw IllegalStateException("Injected epoch retirement failure")
+                            live.epochIds().forEach(live::retireEpoch)
+                        }
+
+                        override fun keysRemain() =
+                            old.hasWrappingKey() || fresh.hasWrappingKey() || live.epochIds().isNotEmpty()
+
+                        override fun removeState() {
+                            if (failFile) throw IllegalStateException("Injected file retirement failure")
+                            check(legacy.clear() && epochFile.clear() && contacts.clear() && history.clear())
+                        }
+
+                        override fun stateRemains() =
+                            legacy.read() != null || epochFile.read() != null ||
+                                contacts.read() != null || history.read() != null
+
+                        override fun clearPending() {
+                            marker.retireEpoch(marker.epochIds().single())
+                        }
+                    }
+                }
+                fun expectRecoveryFailure(storage: KeyFirstRecoveryStorage) {
+                    var denied = false
+                    try {
+                        KeyFirstRecovery(storage, lease::requireActive).executeConfirmed()
+                    } catch (_: IllegalStateException) {
+                        denied = true
+                    }
+                    check(denied)
+                }
+
+                begin("M07")
+                val keyFault = recoveryStorage(failKey = true, failFile = false)
+                check(!keyFault.pending())
+                expectRecoveryFailure(keyFault)
+                val afterKeyFault = recoveryStorage(failKey = false, failFile = true)
+                check(afterKeyFault.pending() && afterKeyFault.keysRemain())
+                check(!reopenedNew.hasWrappingKey())
+                check(reopenedEpochs.epochIds() == setOf(newestEpoch))
+                check(requireNotNull(legacy.read()).contentEquals(before))
+                check(requireNotNull(epochFile.read()).contentEquals(newestEnvelope))
+                check(requireNotNull(contacts.read()).contentEquals(contactBytes))
+                check(requireNotNull(history.read()).contentEquals(historyBytes))
+                pass("M07")
+
+                begin("M08")
+                expectRecoveryFailure(afterKeyFault)
+                val resume = recoveryStorage(failKey = false, failFile = false)
+                check(resume.pending() && !resume.keysRemain())
+                check(requireNotNull(epochFile.read()).contentEquals(newestEnvelope))
+                check(requireNotNull(legacy.read()).contentEquals(before))
+                check(requireNotNull(contacts.read()).contentEquals(contactBytes))
+                check(requireNotNull(history.read()).contentEquals(historyBytes))
+                // Explicitly restore the authentic ciphertext after key deletion.
+                check(epochFile.write(newestEnvelope))
+                val afterRetirement = EpochBoundSessionStateStore(
+                    epochFile, AndroidKeystoreSessionEpochKeyBackend(),
+                )
+                expectDenied { afterRetirement.read()?.fill(0) }
+                check(AndroidKeystoreSessionEpochKeyBackend().epochIds().isEmpty())
+                pass("M08")
+
+                begin("M09")
+                KeyFirstRecovery(resume, lease::requireActive).executeConfirmed()
+                val finished = recoveryStorage(failKey = false, failFile = false)
+                check(!finished.pending() && !finished.keysRemain() && !finished.stateRemains())
+                pass("M09")
             } finally {
                 keysToErase.forEach { it.fill(0) }
             }
