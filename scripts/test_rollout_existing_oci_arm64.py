@@ -30,8 +30,7 @@ retired_current = subprocess.run(
     text=True, capture_output=True,
 )
 assert retired_current.returncode == 1, (retired_current.stdout, retired_current.stderr)
-assert "Deployment disabled pending a newly reviewed main artifact." in retired_current.stderr
-assert text.index("Deployment disabled pending a newly reviewed main artifact.") < text.index("if (( EUID != 0 ))")
+assert "Unreviewed backend source revision" in retired_current.stderr
 assert text.index('[[ "$expected_source" == "$pinned_source" ]]') < text.index('if (( EUID != 0 ))')
 assert "c3fda56f38ea3b1e7e8243bfc7a0e72ff819af32052e4a377a177e9b86d54107" not in text
 
@@ -42,8 +41,11 @@ required = [
     "vcs.modified=false",
     "go1.27.4",
     "SHA256SUMS",
-    "pinned_source=e47c4b14ed9a930bf523cd12056df72d1ebbd63d",
-    "pinned_binary=445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8",
+    "pinned_source=e4ca9fcfc09a4e332f8719cb6a855b75c81de657",
+    "pinned_binary=231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4",
+    "pinned_notices=83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d",
+    "third_party_notices_sha256=$pinned_notices",
+    "THIRD_PARTY_NOTICES.txt",
     "readelf -h",
     "local_health()",
     "127.0.0.1:8080/healthz",
@@ -104,16 +106,21 @@ for ss_output, should_accept in examples:
 
 
 operator = Path("scripts/Deploy-KenatoGoArm64.ps1").read_text(encoding="utf-8")
-reviewed_digest = "6b65de502b431d4add4f881f5350d499f59c5ca8ffa414ac1d5f8bd23c0cd9d6"
+reviewed_digest = "da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949"
 assert hashlib.sha256(path.read_bytes()).hexdigest() == reviewed_digest
-assert "$sourceSha = 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d'" in operator
-assert "$expectedZipSha = 'f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b'" in operator
-assert "$expectedElfSha = '445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8'" in operator
-assert "$expectedRootHelperSha = '6b65de502b431d4add4f881f5350d499f59c5ca8ffa414ac1d5f8bd23c0cd9d6'" in operator
+assert "$sourceSha = 'e4ca9fcfc09a4e332f8719cb6a855b75c81de657'" in operator
+assert "$expectedZipSha = '68b83f5045eb064b4ffac2a1af5c2a33fe8c8725e3426fb9b318614f073010e4'" in operator
+assert "$expectedElfSha = '231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4'" in operator
+assert "$expectedNoticesSha = '83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d'" in operator
+assert "$expectedRootHelperSha = 'da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949'" in operator
 assert f"$expectedRootHelperSha = '{reviewed_digest}'" in operator
-# The previous artifact is retained for offline evidence only.
-assert "if ($Apply -and $sourceSha -ceq 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d')" in operator
-assert operator.index("Deployment disabled pending a newly reviewed main artifact.") < operator.index("Expand-Archive")
+# Historical sources and archive hashes must not re-enter either helper.
+for obsolete in ("e47c4b14ed9a930bf523cd12056df72d1ebbd63d", "445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8", "f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b"):
+    assert obsolete not in text and obsolete not in operator
+assert text.index('Artifact notice SHA-256 mismatch') < text.index('systemctl stop "$service"')
+assert text.index('Private staged notice checksum mismatch') < text.index('systemctl stop "$service"')
+assert operator.index('$actualNoticesSha -cne $expectedNoticesSha') < operator.index('& ssh $SshAlias "umask 077; mkdir -p')
+assert 'third_party_notices_sha256=$expectedNoticesSha' in operator
 # Reject the obsolete outer ZIP and ELF before the first remote command, even with -Apply.
 assert "0feebe4644b8650569db9c3cb0fe24595ae16bd61915a14a39f70d2c51aecf0d" not in operator
 assert "c3fda56f38ea3b1e7e8243bfc7a0e72ff819af32052e4a377a177e9b86d54107" not in operator

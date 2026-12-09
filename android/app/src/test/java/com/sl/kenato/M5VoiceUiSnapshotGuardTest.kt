@@ -7,6 +7,21 @@ import org.junit.Test
 
 class M5VoiceUiSnapshotGuardTest {
     @Test
+    fun blockedCandidateRequiresSetupWithoutChangingDefaultMessagingNavigation() {
+        val ready = M45AcceptanceUiState()
+        assertFalse(M5VoiceUiSnapshotGuard.requiresStorageSetup(true, ready))
+        for (status in com.sl.kenato.session.M5SessionSetupStatus.entries) {
+            val state = ready.copy(sessionSetupStatus = status)
+            assertEquals(status != com.sl.kenato.session.M5SessionSetupStatus.READY,
+                M5VoiceUiSnapshotGuard.requiresStorageSetup(true, state))
+            assertFalse(M5VoiceUiSnapshotGuard.requiresStorageSetup(false, state))
+        }
+        assertEquals(true, M5VoiceUiSnapshotGuard.requiresStorageSetup(true, ready.copy(storageUnavailable = true)))
+        assertEquals(true, M5VoiceUiSnapshotGuard.requiresStorageSetup(true, ready.copy(recoveryRestartRequired = true)))
+        assertFalse(M5VoiceUiSnapshotGuard.requiresStorageSetup(false, ready.copy(storageUnavailable = true)))
+    }
+
+    @Test
     fun storageLossRedactsPrivateSnapshotButPreservesUiAndResetFences() {
         val current = M45AcceptanceUiState(
             serviceOrigin = "https://example.test",

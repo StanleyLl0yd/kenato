@@ -124,7 +124,11 @@ private fun KenatoApp(
     var visibleInviteQr by remember { mutableStateOf<String?>(null) }
     // A draft belongs to exactly one pinned peer, never a different selected contact.
     var messageInput by remember(state.selectedPeerIdentityId) { mutableStateOf("") }
-    var selectedScreen by rememberSaveable { mutableStateOf("Chats") }
+    var requestedScreen by rememberSaveable { mutableStateOf("Chats") }
+    val storageSetupRequired = M5VoiceUiSnapshotGuard.requiresStorageSetup(
+        context.packageName == "com.sl.kenato.m160voice", state,
+    )
+    val requestedScreen = if (storageSetupRequired) "Setup" else requestedScreen
     // Navigation only: never persist a peer-specific screen or plaintext draft in SavedState.
     var openConversationPeer by remember { mutableStateOf<String?>(null) }
     val screenScroll = rememberScrollState()
@@ -149,16 +153,33 @@ private fun KenatoApp(
     }
 
     // System Back returns to the inbox before leaving the app.
-    BackHandler(enabled = selectedScreen != "Chats" || openConversationPeer != null) {
-        if (selectedScreen != "Chats") selectedScreen = "Chats"
+    BackHandler(enabled = !storageSetupRequired && (selectedScreen != "Chats" || openConversationPeer != null)) {
+        if (selectedScreen != "Chats") requestedScreen = "Chats"
         openConversationPeer = null
     }
 
-    LaunchedEffect(externalInvite) {
-        if (externalInvite != null) {
+    LaunchedEffect(storageSetupRequired) {
+        if (storageSetupRequired) {
+            requestedScreen = "Setup"
+            openConversationPeer = null
+            inviteInput = ""
+            visibleInviteQr = null
+            messageInput = ""
+            voiceChallengeInput = ""
+            voiceProofInput = ""
+            requestedVoicePhoto = null
+            selectedVoicePhoto = null
+            voiceRevokeConfirmation = null
+            voicePhotoError = null
+            invitePhotoError = null
+        }
+    }
+
+    LaunchedEffect(externalInvite, storageSetupRequired) {
+        if (externalInvite != null && !storageSetupRequired) {
             // Deliberately do NOT redeem a link automatically: the user must tap Join securely.
             inviteInput = externalInvite
-            selectedScreen = "Contacts"
+            requestedScreen = "Contacts"
             openConversationPeer = null
             onExternalInviteConsumed()
         }
@@ -301,8 +322,9 @@ private fun KenatoApp(
                 listOf("Chats", "Contacts", "Setup").forEach { screen ->
                     FilterChip(
                         selected = selectedScreen == screen,
+                        enabled = !storageSetupRequired || screen == "Setup",
                         onClick = {
-                            selectedScreen = screen
+                            requestedScreen = screen
                             if (screen != "Chats") openConversationPeer = null
                         },
                         label = { Text(screen) },
@@ -311,12 +333,17 @@ private fun KenatoApp(
             }
 
             if (selectedScreen == "Setup") {
+            if (storageSetupRequired && state.storageUnavailable) {
+                AcceptanceSection(title = "Storage ownership unavailable") {
+                    Text("Secure storage is unavailable. Close other Kenato instances if necessary, then refresh or reopen the app. No local data is reset.")
+                }
+            }
             AcceptanceSection(title = "Connection settings") {
                 OutlinedTextField(
                     value = originInput,
                     onValueChange = { originInput = it },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.busy,
+                    enabled = !state.busy && !storageSetupRequired,
                     singleLine = true,
                     label = { Text("HTTPS service origin") },
                     supportingText = { Text("Example: https://kenato.example.com") },
@@ -327,7 +354,7 @@ private fun KenatoApp(
                 ) {
                     Button(
                         onClick = { controller.saveServiceOrigin(originInput) },
-                        enabled = !state.busy && originInput.isNotBlank(),
+                        enabled = !state.busy && !storageSetupRequired && originInput.isNotBlank(),
                     ) {
                         Text("Save")
                     }
@@ -439,10 +466,10 @@ private fun KenatoApp(
                 Button(
                     onClick = {
                         controller.prepareForAcceptance {
-                            selectedScreen = "Contacts"
+                            requestedScreen = "Contacts"
                         }
                     },
-                    enabled = !state.busy && state.serviceOrigin.isNotBlank() &&
+                    enabled = !state.busy && !storageSetupRequired && state.serviceOrigin.isNotBlank() &&
                         state.sessionSetupStatus == M5SessionSetupStatus.READY,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -511,7 +538,7 @@ private fun KenatoApp(
                 Text("Paste an invite or open an invitation link. Confirm the contact before joining; the first phone finishes pairing.")
                 if (state.serviceOrigin.isBlank()) {
                     Text("Set up your HTTPS service connection before joining.")
-                    TextButton(onClick = { selectedScreen = "Setup" }) {
+                    TextButton(onClick = { requestedScreen = "Setup" }) {
                         Text("Open connection setup")
                     }
                 }
@@ -580,11 +607,11 @@ private fun KenatoApp(
                                 onClick = {
                                     if (selected) {
                                         openConversationPeer = contact.peerIdentityId
-                                        selectedScreen = "Chats"
+                                        requestedScreen = "Chats"
                                     } else {
                                         controller.selectContact(contact.peerIdentityId) {
                                             openConversationPeer = contact.peerIdentityId
-                                            selectedScreen = "Chats"
+                                            requestedScreen = "Chats"
                                         }
                                     }
                                 },
@@ -783,8 +810,8 @@ private fun KenatoApp(
                                 }
                             }
                         },
-                        onAddContact = { selectedScreen = "Contacts" },
-                        onOpenSetup = { selectedScreen = "Setup" },
+                        onAddContact = { requestedScreen = "Contacts" },
+                        onOpenSetup = { requestedScreen = "Setup" },
                     )
                 }
             }

@@ -9,6 +9,12 @@ import com.sl.kenato.messaging.MessagingWssState
  * foreground was entered before the stale callback reaches the main thread.
  */
 internal object M5VoiceUiSnapshotGuard {
+    /** Present recovery/setup instead of unusable chat/call controls while
+     * the isolated candidate's authoritative storage state is blocked. */
+    fun requiresStorageSetup(candidate: Boolean, state: M45AcceptanceUiState): Boolean =
+        candidate && (state.storageUnavailable || state.recoveryRestartRequired ||
+            state.sessionSetupStatus != com.sl.kenato.session.M5SessionSetupStatus.READY)
+
     /**
      * A picked QR image belongs to the same pinned peer AND the same local approval
      * generation. Resetting consent must fence a picker callback or decode that
