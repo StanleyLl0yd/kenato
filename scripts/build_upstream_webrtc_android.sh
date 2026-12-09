@@ -108,6 +108,25 @@ python3 "$KENATO/scripts/adapt_upstream_webrtc_jni.py" \
 sdk_post="$(git hash-object sdk/android/BUILD.gn)"
 jni_post="$(git hash-object third_party/jni_zero/BUILD.gn)"
 printf 'sdk_postimage=%s\njni_zero_postimage=%s\n' "$sdk_post" "$jni_post" | tee -a "$E/jni-patch-identities.txt"
+# Sixth run established the exact complete Java packaging postimage.
+check_eq sdk_complete_postimage "$sdk_post" 2f42c008c4462b902c0c73779646d4496d00f460
+check_eq jni_complete_postimage "$jni_post" 5fd3471977816d1a3c4d96cc53af7355168978db
+# Ask the actual LLD invocation to emit a section/member map without changing
+# runtime code. Restrict the added flag to the exact shared-library target.
+stage=link_map_setup
+python3 - <<'PY'
+from pathlib import Path
+p = Path("sdk/android/BUILD.gn")
+s = p.read_text(encoding="utf-8")
+anchor = '  rtc_shared_library("libjingle_peerconnection_so") {\n'
+start = s.index(anchor)
+end = s.index("\n  }\n", start)
+target = s[start:end]
+flag = '      "-Wl,--build-id",\n'
+if s.count(anchor) != 1 or target.count(flag) != 1:
+    raise ValueError("Unexpected shared-library build target")
+p.write_text(s[:start] + target.replace(flag, flag + '      "-Wl,-Map=kenato-libjingle-link.map",\n', 1) + s[end:], encoding="utf-8")
+PY
 test "$(git -C third_party diff --name-only HEAD --)" = jni_zero/BUILD.gn
 git diff --binary HEAD -- > "$E/actual-source.patch"
 git -C third_party diff --binary HEAD -- > "$E/actual-third-party.patch"
@@ -202,6 +221,50 @@ java_rc=0
 python3 "$KENATO/scripts/verify_upstream_webrtc_java.py" \
   "$ROOT/output/libwebrtc.aar" "$E/java-class-closure.json" || java_rc=$?
 printf '%s\n' "$java_rc" > "$E/java-closure-exit-code.txt"
+stage=linked_member_evidence
+# Require exact native equivalence to the sixth build, not a new unreviewed ELF.
+printf '%s  %s\n' fb630b08fc2b445ea6cba098040054abc9a6fb851dc0ad2a4557eb591dc809b8 "$OUT/libjingle_peerconnection_so.so" | sha256sum -c -
+map="$OUT/kenato-libjingle-link.map"
+test -f "$map" && test ! -L "$map"
+test "$(stat -c %s "$map")" -gt 0 && test "$(stat -c %s "$map")" -le 134217728
+cp "$map" "$E/actual-link.map"
+nm_tool="$PWD/third_party/llvm-build/Release+Asserts/bin/llvm-nm"
+test -x "$nm_tool"
+sha256sum "$nm_tool" > "$E/llvm-nm.sha256"
+"$nm_tool" --defined-only --demangle "$OUT/lib.unstripped/libjingle_peerconnection_so.so" > "$ROOT/defined-symbols.txt"
+test -s "$ROOT/defined-symbols.txt"
+sha256sum "$ROOT/defined-symbols.txt" > "$E/defined-symbols.sha256"
+wc -l "$ROOT/defined-symbols.txt" > "$E/defined-symbol-count.txt"
+# Preserve matching symbols and map lines separately from harmless text labels.
+for kind in map symbols; do
+  if test "$kind" = map; then input="$map"; else input="$ROOT/defined-symbols.txt"; fi
+  rc=0
+  grep -iE 'g722' "$input" > "$E/g722-$kind-matches.txt" || rc=$?
+  test "$rc" -le 1
+done
+# Static public Java API inspection for the existing M160VoiceMedia adapter.
+# No class loading or native execution, not a replacement for Android compilation.
+stage=java_api_inventory
+jar="$OUT/lib.java/sdk/android/libwebrtc.jar"
+javap -classpath "$jar" -public -s \
+  org.webrtc.DataChannel org.webrtc.IceCandidate org.webrtc.Logging \
+  org.webrtc.LoggingConfig 'org.webrtc.LoggingConfig$Builder' \
+  org.webrtc.MediaConstraints org.webrtc.MediaStreamTrack 'org.webrtc.MediaStreamTrack$MediaType' \
+  org.webrtc.PeerConnection 'org.webrtc.PeerConnection$Observer' 'org.webrtc.PeerConnection$RTCConfiguration' \
+  'org.webrtc.PeerConnection$SdpSemantics' 'org.webrtc.PeerConnection$BundlePolicy' \
+  'org.webrtc.PeerConnection$RtcpMuxPolicy' 'org.webrtc.PeerConnection$ContinualGatheringPolicy' \
+  'org.webrtc.PeerConnection$IceGatheringState' 'org.webrtc.PeerConnection$PeerConnectionState' \
+  org.webrtc.PeerConnectionFactory 'org.webrtc.PeerConnectionFactory$Builder' \
+  'org.webrtc.PeerConnectionFactory$InitializationOptions' 'org.webrtc.PeerConnectionFactory$InitializationOptions$Builder' \
+  'org.webrtc.PeerConnectionFactory$Options' org.webrtc.RtpTransceiver \
+  'org.webrtc.RtpTransceiver$RtpTransceiverInit' 'org.webrtc.RtpTransceiver$RtpTransceiverDirection' \
+  org.webrtc.RtpCapabilities 'org.webrtc.RtpCapabilities$CodecCapability' \
+  org.webrtc.SdpObserver org.webrtc.SessionDescription 'org.webrtc.SessionDescription$Type' \
+  org.webrtc.AudioSource org.webrtc.AudioTrack org.webrtc.audio.JavaAudioDeviceModule \
+  'org.webrtc.audio.JavaAudioDeviceModule$Builder' \
+  > "$E/kenato-media-java-api.txt" 2> "$E/kenato-media-java-api.stderr" || true
+# Retain a diagnostic inventory even if a vendor-only class is absent.
+test -s "$E/kenato-media-java-api.txt"
 stage=final_gates
 test "$license_count" -gt 0
 git diff --binary HEAD -- | cmp - "$E/actual-source.patch"
