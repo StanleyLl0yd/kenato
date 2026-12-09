@@ -128,7 +128,7 @@ done
 cargo "+$RUST_TOOLCHAIN" metadata --locked --format-version 1 \
   --manifest-path "$crate_dir/Cargo.toml" |
   python3 "$repo_root/scripts/collect_native_notices.py" \
-    "$crate_dir/Cargo.lock" "$notice_dir/kenato/licenses/native/NOTICE.txt" "$rust_doc"
+    "$crate_dir/Cargo.lock" "$notice_dir/kenato/licenses/native/NOTICE.txt" "$rust_doc" "$ANDROID_NDK_HOME"
 
 printf 'M3 Android JNI libraries built with NDK %s / cargo-ndk %s / Rust %s.\n' \
   "$ANDROID_NDK_VERSION" "$CARGO_NDK_VERSION" "$RUST_TOOLCHAIN"

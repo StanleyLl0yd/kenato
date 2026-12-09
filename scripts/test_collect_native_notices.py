@@ -7,7 +7,7 @@ from unittest.mock import patch
 import warnings
 import zipfile
 
-from collect_native_notices import collect, collect_rust_std_notices
+from collect_native_notices import collect, collect_ndk_notices, collect_rust_std_notices
 from verify_native_notices import ASSET, verify
 
 
@@ -110,6 +110,37 @@ class NativeNoticesTest(unittest.TestCase):
             (self.root / "COPYRIGHT-library.html").unlink()
             with self.assertRaisesRegex(ValueError, "Missing or unsafe Rust distribution notice"):
                 collect_rust_std_notices(self.root)
+
+    def test_ndk_distribution_notice_texts_and_revision(self):
+        properties = self.root / "source.properties"
+        properties.write_text("Pkg.Desc = Android NDK\nPkg.Revision = 28.2.13676358\n", encoding="utf-8")
+        notice = self.root / "NOTICE"
+        toolchain = self.root / "NOTICE.toolchain"
+        notice.write_bytes(b"NDK notice\n")
+        toolchain.write_bytes(b"Toolchain notice\n")
+        data = collect_ndk_notices(self.root)
+        self.assertEqual(data, collect_ndk_notices(self.root))
+        for path in (notice, toolchain):
+            self.assertIn(path.read_bytes(), data)
+            self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest().encode(), data)
+        self.assertNotIn(str(self.root).encode(), data)
+        for bad in ("Pkg.Revision = 28.0.0\n", "Pkg.Revision = 28.2.13676358\nPkg.Revision = 28.2.13676358\n"):
+            properties.write_text(bad, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Unexpected NDK distribution revision"):
+                collect_ndk_notices(self.root)
+        properties.write_text("Pkg.Revision = 28.2.13676358\n", encoding="utf-8")
+        with patch("collect_native_notices.MAX_BUNDLE", 100), self.assertRaisesRegex(ValueError, "notices exceed limit"):
+            collect_ndk_notices(self.root)
+        toolchain.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing or unsafe NDK distribution notice"):
+            collect_ndk_notices(self.root)
+        toolchain.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "Empty or oversized NDK distribution notice"):
+            collect_ndk_notices(self.root)
+        toolchain.unlink()
+        toolchain.symlink_to(notice)
+        with self.assertRaisesRegex(ValueError, "Missing or unsafe NDK distribution notice"):
+            collect_ndk_notices(self.root)
 
     def test_packaging_exact_bytes_and_duplicate_rejection(self):
         expected = b"notice"

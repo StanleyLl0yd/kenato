@@ -9,6 +9,8 @@ import tomllib
 from report_dependency_licenses import license_files
 
 MAX_BUNDLE = 4 * 1024 * 1024
+NDK_REVISION = "28.2.13676358"
+NDK_NOTICE_FILES = ("NOTICE", "NOTICE.toolchain")
 SOURCE_NOTICE_ROOT = Path(__file__).resolve().with_name("third_party_notices")
 SOURCE_NOTICES = {
     "matrix-pickle@0.2.3": (
@@ -126,6 +128,49 @@ def collect_rust_std_notices(root):
     return bytes(output)
 
 
+def collect_ndk_notices(root):
+    root = root.resolve()
+    # Read only fixed, bounded text files of the exact selected distribution.
+    # This is a conservative notice inventory, not evidence that every tool
+    # or library described by these files is linked into Kenato.
+    def read(relative, limit):
+        path = root / relative
+        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+            raise ValueError(f"Missing or unsafe NDK distribution notice: {relative}")
+        if not 0 < path.stat().st_size <= limit:
+            raise ValueError(f"Empty or oversized NDK distribution notice: {relative}")
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+        if not 0 < len(data) <= limit:
+            raise ValueError(f"Empty or oversized NDK distribution notice: {relative}")
+        data.decode("utf-8")
+        return data
+
+    properties = read("source.properties", 4096).decode("utf-8")
+    revisions = [
+        line.split("=", 1)[1].strip()
+        for line in properties.splitlines()
+        if "=" in line and line.split("=", 1)[0].strip() == "Pkg.Revision"
+    ]
+    if revisions != [NDK_REVISION]:
+        raise ValueError("Unexpected NDK distribution revision")
+    output = bytearray(
+        f"\n=== Android NDK r28c | {NDK_REVISION} ===\n"
+        "Official installed distribution notice texts, retained conservatively.\n"
+        "This inventory includes build tools; it does not assert linked target membership, "
+        "source-to-binary reproducibility or legal clearance.\n"
+        .encode()
+    )
+    for name in NDK_NOTICE_FILES:
+        data = read(name, MAX_BUNDLE)
+        output.extend(f"\n--- {name} | {len(data)} bytes | SHA256 {hashlib.sha256(data).hexdigest()} ---\n".encode())
+        output.extend(data)
+        output.extend(b"\n")
+        if len(output) > MAX_BUNDLE:
+            raise ValueError("NDK distribution notices exceed limit")
+    return bytes(output)
+
+
 def source_notices(package, root, lock):
     name = f'{package["name"]}@{package["version"]}'
     record = SOURCE_NOTICES.get(name)
@@ -215,12 +260,14 @@ def collect(metadata, lock):
 
 
 def main():
-    lock, destination, rust_doc = map(Path, sys.argv[1:])
-    data = collect(json.load(sys.stdin), lock.read_bytes()) + collect_rust_std_notices(rust_doc)
+    lock, destination, rust_doc, ndk_root = map(Path, sys.argv[1:])
+    ndk = collect_ndk_notices(ndk_root)
+    data = collect(json.load(sys.stdin), lock.read_bytes()) + collect_rust_std_notices(rust_doc) + ndk
     if len(data) > MAX_BUNDLE:
         raise ValueError("Combined native notice bundle exceeds limit")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
+    print(f"Android NDK notices: {len(ndk)} bytes; SHA256 {hashlib.sha256(ndk).hexdigest()}")
     print(f"Native Rust notices: {len(data)} bytes; SHA256 {hashlib.sha256(data).hexdigest()}")
 
 
