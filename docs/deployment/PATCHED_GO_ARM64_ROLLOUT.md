@@ -2,7 +2,7 @@
 
 Status: **HISTORICAL ARTIFACT EVIDENCE — ROLLOUT BLOCKED** for #91. Go 1.27.4 fixes GO-2026-6859/CVE-2026-97054; the former Go 1.27.3 artifact is retired and must never be deployed. The replacement below was independently downloaded and verified. It is not a release, host acceptance or permission to deploy. Require successful exact-source CI/security, review of these pins, an explicitly authorized maintenance window, and independent live HTTPS/WSS and rollback checks. No new server, TURN, M6 or backend feature change.
 
-**Do not deploy artifact 15841313732 or invoke either pinned deployment helper with Apply.** This artifact predates subsequent reviewed server changes. The identifiers, hashes and commands below are retained only as historical verification evidence; they are not current operator instructions. A new artifact from the exact reviewed main revision, independent ZIP/ELF/provenance checks, and reviewed updates to both helpers, their tests and this document are required before #91 rollout can proceed.
+**Do not deploy artifact 15841313732 or invoke either pinned deployment helper with Apply.** This artifact predates subsequent reviewed server changes. The identifiers, hashes and commands below are retained only as historical verification evidence; they are not current operator instructions. Both current helpers reject deployment of that source revision before any host mutation; the PowerShell wrapper retains offline historical ZIP verification. A new artifact from the exact reviewed main revision, independent ZIP/ELF/provenance and notice checks, and reviewed updates to both helpers, their tests and this document are required before #91 rollout can proceed.
 
 ## Produce and verify a reviewed-source binary
 
@@ -17,8 +17,11 @@ refs; its checkout is checked against
 ELF architecture, build metadata, clean tree and SHA-256 verification must
 all pass before artifact upload.
 
-The Actions ZIP contains the Linux ARM64 binary, `SHA256SUMS`,
-`GO_BUILD_INFO.txt` and `PROVENANCE.txt`. It is an **unsigned, temporary
+The new Actions ZIP contains exactly five files: the Linux ARM64 binary,
+`SHA256SUMS`, `GO_BUILD_INFO.txt`, `PROVENANCE.txt`, and
+`THIRD_PARTY_NOTICES.txt`. Verify the notice digest recorded in provenance
+against the actual notice bytes before updating rollout pins. The historical
+four-file ZIP described below is retired. It is an **unsigned, temporary
 build artifact**, not a release or supply-chain attestation. No signing key,
 OCI access credential, deployment operation or SQLite data enters CI.
 

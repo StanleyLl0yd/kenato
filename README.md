@@ -2,6 +2,8 @@
 
 **Talk freely.**
 
+[Official project page](https://stanleyll0yd.github.io/en/apps/kenato/)
+
 Kenato is a privacy-first mobile app for private 1-to-1 voice calls and simple end-to-end encrypted messaging without phone numbers.
 
 ## Product principles
@@ -38,7 +40,7 @@ scripts/    Project tooling
 
 **M0 — Foundation**, **M1 — Local Identity**, **M2 — Invite + Contact Establishment**, **M3 — E2EE Session**, and **M4 — Minimal Messaging** are complete. M4 implementation slices #50–#53 and final repository-wide end-to-end/security verification #54 completed with the final audit merged in #60 and closure status merged in #62; the resulting exact `main` revision was independently green.
 
-M4 provides minimal E2EE text messaging on the reviewed M3 Double Ratchet boundary: bounded authenticated WSS routing, offline mailbox behavior, exact retry/ACK semantics, crash-safe Android message handoffs, and app-private bounded conversation history. It did not start WebRTC/calling work. **M4.5/#59** is complete: the signed `v0.0.4` acceptance build passed physical Android 10 and Android 13 messaging/recovery checks, and the reviewed TLS/WSS deployment gate #77 is closed. **M5/#84 Voice Core** is active. Draft #217 integrates the isolated ARM64 foreground audio candidate and existing encrypted signaling; independent review and two-phone physical acceptance remain open. No voice release is available yet. Published pre-1.0 versions use ordinary numeric versions (`0.0.1`, `0.0.2`, ...), with no alpha/beta/rc suffixes.
+M4 provides minimal E2EE text messaging on the reviewed M3 Double Ratchet boundary: bounded authenticated WSS routing, offline mailbox behavior, exact retry/ACK semantics, crash-safe Android message handoffs, and app-private bounded conversation history. It did not start WebRTC/calling work. **M4.5/#59** is complete: the signed `v0.0.4` acceptance build passed physical Android 10 and Android 13 messaging/recovery checks, and the reviewed TLS/WSS deployment gate #77 is closed. **M5/#84 Voice Core** is active. Draft #217 integrates the isolated ARM64 foreground audio candidate and existing encrypted signaling; native/security/license evidence review and two-phone physical acceptance remain open. No voice release is available yet. Published pre-1.0 versions use ordinary numeric versions (`0.0.1`, `0.0.2`, ...), with no alpha/beta/rc suffixes.
 
 ## Security
 

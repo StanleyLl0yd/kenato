@@ -25,6 +25,13 @@ superseded = subprocess.run(
 )
 assert superseded.returncode == 1, (superseded.stdout, superseded.stderr)
 assert "Unreviewed backend source revision" in superseded.stderr
+retired_current = subprocess.run(
+    ["bash", str(path), "--apply", "/nonexistent/obsolete-kenato-artifact", "e47c4b14ed9a930bf523cd12056df72d1ebbd63d"],
+    text=True, capture_output=True,
+)
+assert retired_current.returncode == 1, (retired_current.stdout, retired_current.stderr)
+assert "Deployment disabled pending a newly reviewed main artifact." in retired_current.stderr
+assert text.index("Deployment disabled pending a newly reviewed main artifact.") < text.index("if (( EUID != 0 ))")
 assert text.index('[[ "$expected_source" == "$pinned_source" ]]') < text.index('if (( EUID != 0 ))')
 assert "c3fda56f38ea3b1e7e8243bfc7a0e72ff819af32052e4a377a177e9b86d54107" not in text
 
@@ -97,13 +104,16 @@ for ss_output, should_accept in examples:
 
 
 operator = Path("scripts/Deploy-KenatoGoArm64.ps1").read_text(encoding="utf-8")
-reviewed_digest = "7a462991aca36b983cd4c21400de43dd444e594272b0819e99144557a8d6e1ac"
+reviewed_digest = "6b65de502b431d4add4f881f5350d499f59c5ca8ffa414ac1d5f8bd23c0cd9d6"
 assert hashlib.sha256(path.read_bytes()).hexdigest() == reviewed_digest
 assert "$sourceSha = 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d'" in operator
 assert "$expectedZipSha = 'f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b'" in operator
 assert "$expectedElfSha = '445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8'" in operator
-assert "$expectedRootHelperSha = '7a462991aca36b983cd4c21400de43dd444e594272b0819e99144557a8d6e1ac'" in operator
+assert "$expectedRootHelperSha = '6b65de502b431d4add4f881f5350d499f59c5ca8ffa414ac1d5f8bd23c0cd9d6'" in operator
 assert f"$expectedRootHelperSha = '{reviewed_digest}'" in operator
+# The previous artifact is retained for offline evidence only.
+assert "if ($Apply -and $sourceSha -ceq 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d')" in operator
+assert operator.index("Deployment disabled pending a newly reviewed main artifact.") < operator.index("Expand-Archive")
 # Reject the obsolete outer ZIP and ELF before the first remote command, even with -Apply.
 assert "0feebe4644b8650569db9c3cb0fe24595ae16bd61915a14a39f70d2c51aecf0d" not in operator
 assert "c3fda56f38ea3b1e7e8243bfc7a0e72ff819af32052e4a377a177e9b86d54107" not in operator

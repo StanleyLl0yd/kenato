@@ -26,6 +26,14 @@ Do not silently resolve a conflict by inventing a new product, protocol, cryptog
 
 For security-sensitive conflicts, preserve the stricter existing invariant and make the conflict explicit.
 
+## Single-maintainer review policy
+
+Owner decision (2026-12-09): a separate or independent reviewer, third-party approval, or separate review account is no longer a mandatory gate for Kenato. The implementing agent may perform and document its own technical, security, native-binary and license-compliance review. This policy supersedes earlier mandatory reviewer-independence or independent-signoff wording in existing ADRs, milestone contracts, PRs and issues; historical evidence is unchanged.
+
+Review the exact proposed changes, relevant risks and actual evidence; fix blocking findings and record the result on the PR or tracker before protected integration. Reuse valid unchanged evidence. Do not fabricate an independent approval, use a second account to simulate one, or equate green CI with security or license clearance. External advice is optional, not a routine approval requirement.
+
+This changes reviewer eligibility only. All existing substantive security/privacy/cryptographic invariants, exact-native provenance and CVE applicability evidence, redistribution obligations, required CI, branch protections, full repository-wide audit and verification, physical-device acceptance, signing, production authorization and release gates remain in force. Missing evidence, unresolved blocking findings or inaccessible required operations remain blockers; no unreviewed installation or production activation is authorized. Independent measurements, source corroboration and post-merge exact-main checks remain required where specified.
+
 ## Project
 
 Kenato is a privacy-first mobile communication app focused on 1-to-1 voice calls and minimal end-to-end encrypted messaging.
@@ -55,13 +63,13 @@ Do not add phone-number identity, email identity, address-book upload, public us
 
 ## Product delivery and working environment
 
-The next usable release is the primary objective. M5 targets v0.0.5 (or the next unused numeric version): a real verified two-phone foreground audio call and retained encrypted messaging. M160.8195.0.0 is the selected integration candidate; freeze its exact AAR digest and reuse #172/#88 evidence. #217 is the active implementation path; consolidate suitable existing #212/#215/#118/#170/#171/#179 changes instead of multiplying research branches. Resolve demonstrated release blockers and conduct early practical acceptance. Do not independently re-audit WebRTC or investigate unrelated upstream code without a concrete material Kenato risk. Selection is not independent native/security/legal approval. Required consent, authentication, continuity, replay, physical, and repository-wide release gates remain in force.
+The next usable release is the primary objective. M5 targets v0.0.5 (or the next unused numeric version): a real verified two-phone foreground audio call and retained encrypted messaging. M160.8195.0.0 is the selected integration candidate; freeze its exact AAR digest and reuse #172/#88 evidence. #217 is the active implementation path; consolidate suitable existing #212/#215/#118/#170/#171/#179 changes instead of multiplying research branches. Resolve demonstrated release blockers and conduct early practical acceptance. Do not independently re-audit WebRTC or investigate unrelated upstream code without a concrete material Kenato risk. Selection is not evidence-based native/security/license clearance. Required consent, authentication, continuity, replay, physical, and repository-wide release gates remain in force.
 
 Work product-first: roughly 60% implementation/integration, 25% security/reliability, 10% testing/release and 5% necessary documentation/research after critical blockers; these are priorities, not limits on security work. Prefer a working end-to-end path to more prototypes. Group coherent changes and reuse valid tests and audits. Explicitly requested full audits and final repository-wide release verification retain their complete scope. Never call a static check or compilation a working call.
 
 Browser ChatGPT sessions may alternate between Windows and macOS. GitHub is canonical; inspect exact branch/PR/check state before resuming, use connected tools for supported operations and GitHub Actions for reproducible verification. Never assume a persistent checkout, local terminal, device, signing secret or infrastructure access. Record durable decisions in existing documents/issues. Supply compact cross-chat handoffs before context loss. Communicate with the owner in Russian; repository technical material in English.
 
-The owner authorizes routine release preparation and publication when the existing release gates are satisfied. Perform eligible merges and releases without repeated confirmation; do not bypass protections, invent approval, or assume store/host access. Ask only for genuinely required physical actions, independent review, inaccessible operations or separate authorization.
+The owner authorizes routine release preparation and publication when the existing release gates are satisfied. Perform eligible merges and releases without repeated confirmation; do not bypass protections, invent approval, or assume store/host access. Ask only for genuinely required physical actions, inaccessible operations or separate authorization; external review is optional.
 
 ## Core invariants
 
