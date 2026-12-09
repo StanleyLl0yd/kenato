@@ -169,7 +169,7 @@ internal class M5IdentityRecoveryStorage private constructor(
         ): M5IdentityRecoveryStorage {
             val app = context.applicationContext
             require(app.packageName == "com.sl.kenato.m5storageprobe")
-            require(app.applicationInfo.flags and ApplicationInfo.FLAG_TEST_ONLY != 0)
+            require((app.applicationInfo.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0)
             for (permission in listOf(
                 "android.permission.INTERNET",
                 "android.permission.RECORD_AUDIO",

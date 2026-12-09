@@ -68,6 +68,13 @@ internal object M5FullRecoveryProbe {
             check(context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
                 .putString("synthetic_fixture", "unchanged").commit())
         }
+        val preferenceSidecars = M5RecoveryInventory.preferences.flatMap { name ->
+            listOf("$name.xml.bak", "$name.xml.new").map {
+                File(File(context.applicationInfo.dataDir, "shared_prefs"), it)
+            }
+        }
+        check(preferenceSidecars.none { it.exists() })
+        for (file in preferenceSidecars) Files.write(file.toPath(), sealed, StandardOpenOption.CREATE_NEW)
         val unrelatedFile = File(root, "offline-probe-unrelated")
         Files.write(unrelatedFile.toPath(), sample, StandardOpenOption.CREATE_NEW)
         pass("R01")
@@ -100,6 +107,7 @@ internal object M5FullRecoveryProbe {
         val afterKey = M5IdentityRecoveryStorage.forOfflineProbe(context)
         check(afterKey.pending() && managed().size == expected.size - 1)
         check(files.all { it.readBytes().contentEquals(sealed) })
+        check(preferenceSidecars.all { it.readBytes().contentEquals(sealed) })
         check(M5RecoveryInventory.preferences.all {
             context.getSharedPreferences(it, Context.MODE_PRIVATE).getString("synthetic_fixture", null) == "unchanged"
         })
@@ -125,7 +133,7 @@ internal object M5FullRecoveryProbe {
         begin("R05")
         recover(resume)
         check(!resume.pending() && !resume.keysRemain() && !resume.stateRemains())
-        check(files.none { it.exists() })
+        check(files.none { it.exists() } && preferenceSidecars.none { it.exists() })
         check(gate.recoveryBlocked() && gate.restartRequiredAfterRecovery())
         check(M45ProcessTransportGate(recoveryPending = resume::pending) { lease }.isAvailable(Any()))
         check(unrelatedFile.readBytes().contentEquals(sample) && keystore().containsAlias(UNRELATED))
