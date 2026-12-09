@@ -38,6 +38,8 @@ import java.security.spec.ECGenParameterSpec
 
 /** Synthetic legacy-layout fixture in the test-only, offline probe UID. No WebRTC. */
 internal object M5SessionMigrationProbe {
+    private class InjectedRecoveryFault(val step: String) : IllegalStateException()
+
     fun run(context: Context, begin: (String) -> Unit, pass: (String) -> Unit) {
         begin("M01")
         check(context.packageName == M45StorageProbeProtocol.PACKAGE)
@@ -285,7 +287,7 @@ internal object M5SessionMigrationProbe {
                         override fun retireKeys() {
                             if (old.hasWrappingKey()) old.deleteWrappingKey()
                             if (fresh.hasWrappingKey()) fresh.deleteWrappingKey()
-                            if (failKey) throw IllegalStateException("Injected epoch retirement failure")
+                            if (failKey) throw InjectedRecoveryFault("key")
                             live.epochIds().forEach(live::retireEpoch)
                         }
 
@@ -293,7 +295,7 @@ internal object M5SessionMigrationProbe {
                             old.hasWrappingKey() || fresh.hasWrappingKey() || live.epochIds().isNotEmpty()
 
                         override fun removeState() {
-                            if (failFile) throw IllegalStateException("Injected file retirement failure")
+                            if (failFile) throw InjectedRecoveryFault("file")
                             check(legacy.clear() && epochFile.clear() && contacts.clear() && history.clear())
                         }
 
@@ -306,20 +308,19 @@ internal object M5SessionMigrationProbe {
                         }
                     }
                 }
-                fun expectRecoveryFailure(storage: KeyFirstRecoveryStorage) {
-                    var denied = false
+                fun expectRecoveryFailure(storage: KeyFirstRecoveryStorage, step: String) {
                     try {
                         KeyFirstRecovery(storage, lease::requireActive).executeConfirmed()
-                    } catch (_: IllegalStateException) {
-                        denied = true
+                        throw AssertionError("Expected injected recovery fault")
+                    } catch (fault: InjectedRecoveryFault) {
+                        check(fault.step == step)
                     }
-                    check(denied)
                 }
 
                 begin("M07")
                 val keyFault = recoveryStorage(failKey = true, failFile = false)
                 check(!keyFault.pending())
-                expectRecoveryFailure(keyFault)
+                expectRecoveryFailure(keyFault, "key")
                 val afterKeyFault = recoveryStorage(failKey = false, failFile = true)
                 check(afterKeyFault.pending() && afterKeyFault.keysRemain())
                 check(!reopenedNew.hasWrappingKey())
@@ -331,7 +332,13 @@ internal object M5SessionMigrationProbe {
                 pass("M07")
 
                 begin("M08")
-                expectRecoveryFailure(afterKeyFault)
+                // Positive control: the actual outer AES-GCM envelope is readable
+                // with the surviving epoch, even after its inner wrapping key was retired.
+                val aad = ("KENATO-M3-EPOCH-CONTINUITY-V1\u0000" + newestEpoch)
+                    .toByteArray(Charsets.UTF_8)
+                val sealed = newestEnvelope.copyOfRange(5 + 32, newestEnvelope.size)
+                AndroidKeystoreSessionEpochKeyBackend().decrypt(newestEpoch, sealed, aad).fill(0)
+                expectRecoveryFailure(afterKeyFault, "file")
                 val resume = recoveryStorage(failKey = false, failFile = false)
                 check(resume.pending() && !resume.keysRemain())
                 check(requireNotNull(epochFile.read()).contentEquals(newestEnvelope))
@@ -344,7 +351,12 @@ internal object M5SessionMigrationProbe {
                     epochFile, AndroidKeystoreSessionEpochKeyBackend(),
                 )
                 expectDenied { afterRetirement.read()?.fill(0) }
-                check(AndroidKeystoreSessionEpochKeyBackend().epochIds().isEmpty())
+                val retired = AndroidKeystoreSessionEpochKeyBackend()
+                check(retired.epochIds().isEmpty())
+                // Exercise the real provider with identical inputs, not merely the
+                // continuity gate's missing-epoch check. No replacement key is made.
+                expectDenied { retired.decrypt(newestEpoch, sealed, aad).fill(0) }
+                check(retired.epochIds().isEmpty())
                 pass("M08")
 
                 begin("M09")

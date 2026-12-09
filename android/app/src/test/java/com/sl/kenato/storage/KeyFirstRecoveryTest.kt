@@ -1,6 +1,9 @@
 package com.sl.kenato.storage
 
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KeyFirstRecoveryTest {
@@ -54,10 +57,10 @@ class KeyFirstRecoveryTest {
 
     @Test
     fun keyFailureOrResidualKeyNeverDeletesFiles() {
-        for (throws in listOf(true, false)) {
+        for (throwsFailure in listOf(true, false)) {
             val storage = Storage().apply {
-                failKey = throws
-                retainKey = !throws
+                failKey = throwsFailure
+                retainKey = !throwsFailure
             }
             assertThrows(IllegalStateException::class.java) {
                 KeyFirstRecovery(storage) {}.executeConfirmed()
@@ -69,10 +72,10 @@ class KeyFirstRecoveryTest {
 
     @Test
     fun fileFailureKeepsMarkerAndRetryCompletesKeyFirst() {
-        for (throws in listOf(true, false)) {
+        for (throwsFailure in listOf(true, false)) {
             val storage = Storage().apply {
-                failFile = throws
-                retainFile = !throws
+                failFile = throwsFailure
+                retainFile = !throwsFailure
             }
             assertThrows(IllegalStateException::class.java) {
                 KeyFirstRecovery(storage) {}.executeConfirmed()
