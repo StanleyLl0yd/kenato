@@ -53,7 +53,18 @@ def adapt_sdk(source):
     }.issubset(labels):
         raise ValueError("Unexpected upstream Java dependencies")
     # Keep every original dependency, including upstream-only labels.
+    # dist_jar uses direct_deps_only=true. swcodecs_java transitively
+    # supplies Dav1dDecoder.java, but its class is absent from the AAR.
+    # Include the exact upstream target, not a stub or a new native codec.
+    dav1d = only(re.compile(r'^  rtc_android_library\("dav1d_java"\) \{\n(?P<body>.*?)^  \}\n', re.M | re.S),
+                 source, "dav1d_java target")
+    if ('sources = [ "api/org/webrtc/Dav1dDecoder.java" ]' not in dav1d["body"]
+            or '":generated_dav1d_jni_java"' not in dav1d["body"]
+            or ":dav1d_java" in labels
+            or "    direct_deps_only = true" not in body):
+        raise ValueError("Unexpected dav1d Java packaging inputs")
     original = "".join(line[2:] for line in deps["items"].splitlines(keepends=True))
+    original += '    ":dav1d_java",\n'
     prefix = "  _libwebrtc_java_deps = [\n" + original + "  ]\n\n"
     prefix += "  _libwebrtc_generated_jni_java_deps = [\n"
     prefix += "".join(f'    ":generated_{label}_jni_java",\n' for label in GENERATED)
