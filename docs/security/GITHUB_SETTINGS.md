@@ -91,7 +91,7 @@ Use repository merge settings consistent with the ruleset:
 - automatically delete head branches after merge: enabled;
 - branch update support may remain enabled if useful.
 
-Do not require a human approval count merely to increase a security score in a single-maintainer repository.
+The owner-approved single-maintainer review policy in `AGENTS.md` does not require independent reviewer approval or a second account. Keep required checks, protected PR integration and all substantive release gates. Do not simulate approval or bypass protections.
 
 ## Actions
 
@@ -116,7 +116,7 @@ Create a GitHub Actions environment named:
 
 Store only the production signing trust material documented in `docs/release/ANDROID_SIGNING.md`.
 
-If a second trusted reviewer exists, an environment approval can be useful. Do not enable a self-review-preventing approval policy that makes releases impossible for the current single-maintainer model.
+A second trusted reviewer may provide optional advice. Do not require a separate reviewer or enable a self-review-preventing approval policy that makes releases impossible for the current single-maintainer model. Retain the existing release environment restrictions, signing, and substantive release authorization.
 
 ## Verification record
 
