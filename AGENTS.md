@@ -34,6 +34,10 @@ Review the exact proposed changes, relevant risks and actual evidence; fix block
 
 This changes reviewer eligibility only. All existing substantive security/privacy/cryptographic invariants, exact-native provenance and CVE applicability evidence, redistribution obligations, required CI, branch protections, full repository-wide audit and verification, physical-device acceptance, signing, production authorization and release gates remain in force. Missing evidence, unresolved blocking findings or inaccessible required operations remain blockers; no unreviewed installation or production activation is authorized. Independent measurements, source corroboration and post-merge exact-main checks remain required where specified.
 
+## Proportionate M5 physical acceptance
+
+Owner decision (2026-12-09): the separate offline storage-probe device campaign (L01–L05, M01–M09, R01–R05) is optional diagnostic work, not a release prerequisite. Retain its implementation, automated regression tests and mandatory CI compilation. Do not require the owner to install or run the probe routinely, or expand the harness without a demonstrated defect or material unresolved risk. Prioritize a combined real Kenato installation/upgrade, pairing, messaging, foreground audio, permission/lifecycle, restart, data retention and recovery session on the required physical devices. Preserve every P01–P24 security invariant and applicable product acceptance requirement, including key-first recovery and rollback denial. Use existing automated evidence for controlled internal fault boundaries and practical application/device observations for real platform behavior; do not label synthetic evidence a physical PASS. A concrete unresolved security finding remains a blocker, and focused authorized device fault diagnosis is appropriate when necessary. The separate probe's non-execution alone is not a blocker. Exact-native security/license, protected integration, full repository-wide audit and release gates are unchanged.
+
 ## Project
 
 Kenato is a privacy-first mobile communication app focused on 1-to-1 voice calls and minimal end-to-end encrypted messaging.

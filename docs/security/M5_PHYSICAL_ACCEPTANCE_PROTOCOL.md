@@ -9,7 +9,7 @@ Baseline published test APK: **0.0.4**. M6 out of scope.
 The published v0.0.4 application has no M5 voice runtime. The isolated #217
 `com.sl.kenato.m160voice` candidate implements the foreground runtime, but
 implementation and successful CI do not authorize native execution or installation.
-Require the applicable independent native/security/license clearance, exact-build
+Require the applicable evidence-based native/security/license clearance under `AGENTS.md`, exact-build
 integrity verification and test authorization before running live audio scenarios.
 The candidate has a distinct package and cannot prove an in-place signed
 v0.0.4 upgrade. This controlled **local test build** protocol does not authorize
@@ -96,8 +96,21 @@ permission, activity backgrounding and process teardown. A passing M5 test
 must not imply background-call or Bluetooth-route features that have not been
 implemented; such feature-level behavior is deferred to M6.
 
-P18-P23 require a **separately reviewed test-only injection or controlled
-device harness** before execution. The #217 candidate uses distinct KAE2 session,
+## Proportionate storage acceptance (owner decision 2026-12-09)
+
+Keep all P01–P24 invariants. Prefer one combined practical Kenato device
+session, including installation/update, encrypted messaging and calls,
+restart, retained data and explicit recovery. Use the existing automated
+tests for deterministic fault boundaries; where real device behavior is
+material, obtain practical product evidence and use targeted, separately
+reviewed test-only injection only as needed. Record automated and physical
+evidence separately. Do not manufacture PASS for unexecuted tests. The
+separate 19-case offline storage-probe campaign is optional, not a mandatory
+physical prerequisite or a separate release gate. Its absence alone is not
+a blocking finding. Known unresolved security defects and missing material
+product evidence remain blockers.
+
+The #217 candidate uses distinct KAE2 session,
 KCE2 consent and KDL1 dispatch epoch namespaces. Test the applicable epoch and
 wrapping-key boundaries without conflating file rollback with Keystore/OS rollback.
 KAE2 does not establish freshness of legacy pre-import KNS3 metadata. Interrupted
@@ -109,19 +122,23 @@ path is not general recovery. The isolated M160 candidate now has an explicit
 destructive recovery path for blocked startup storage, restricted to a cold
 process with no runtime/session owner ever issued. Test the actual candidate
 adapter, durable Keystore marker, exact managed-key inventory, atomic sidecars,
-preferences, partial key/file failures, and process restart admission; the
-offline M07–M09 session-only probe and R01–R05 full-inventory probe are not
-sufficient for candidate UI/process-death acceptance. If the required injection
-harness or evidence is unavailable, keep P22 BLOCKED. Do not substitute manual
-app-data clearing or relax the criterion. Synthetic JVM results
-cannot substitute for physical outcomes. Never perform destructive cases on the
+preferences, partial key/file failures, and process restart admission using
+the integrated application and existing automated evidence as appropriate.
+The offline probe is supplementary, not a required separate device campaign.
+A missing mandatory product outcome or unresolved material security risk
+remains BLOCKED; non-execution of an optional diagnostic does not. Do not
+substitute manual app-data clearing or relax the key-first criterion. JVM
+results are not physical outcomes. Never perform destructive cases on the
 only copy of a real user account.
 
-## Isolated storage prerequisite
+## Optional isolated storage diagnostics
 
 The existing `m5StorageProbe` variant is an offline, test-only package
 (`com.sl.kenato.m5storageprobe`) distinct from both the published app and the
-voice candidate. Use the existing CI build recipe (including native prerequisites)
+voice candidate. CI compilation and automated regressions remain required.
+Run it on a device only for targeted diagnostics when useful; it is not a
+prerequisite to ordinary Kenato acceptance. If needed, use the existing CI
+build recipe (including native prerequisites)
 with `-PkenatoM5StorageProbe=true :android:app:assembleM5StorageProbe`. Verify the
 exact reviewed APK, signer, package, test-only status and absence of INTERNET,
 RECORD_AUDIO and FOREGROUND_SERVICE_MICROPHONE permissions before any installation.
@@ -146,10 +163,10 @@ checks that neither activation nor retirement completion accepts it. M07–M09 u
 that disposable fixture to exercise a Keystore pending marker, partial key
 retirement failure, file retirement failure after all session keys are absent,
 restored ciphertext denial and explicit completion after reopening adapters.
-These are narrow P21/P22 session prerequisites, not the general production
+These are narrow P21/P22 session diagnostics, not the general production
 identity-recovery path, and do not prove a real v0.0.4-generated
 pickle, a signed same-package upgrade, all process-death paths, KCE2/KDL1 rollback
-or any complete Pxx scenario. Keep unexecuted physical cases BLOCKED. Do not
+or any complete Pxx scenario. Record optional unexecuted diagnostics as NOT RUN. Do not
 reset the published app or export probe state.
 
 ## Additional release and supply-chain prerequisites
@@ -188,7 +205,11 @@ Artifacts: privacy-reviewed references only:
 Finding issue or reviewer decision:
 ```
 
-Never label a case PASS if the component is not implemented, the scenario
-was not physically executed or the evidence only comes from a JVM test.
-Unexecuted scenarios are **BLOCKED**, not silently passed. Maintain
-#87/#116/#88 open until their respective exit requirements are met.
+Never label a physical case PASS if it was not physically executed. For
+internal fault boundaries, record exact automated evidence separately from
+practical device outcomes; retain all applicable Pxx invariants and identify
+material gaps explicitly. Optional diagnostics not executed are **NOT RUN**,
+not PASS and not a release blocker solely because they were omitted.
+Missing mandatory product evidence or unresolved security findings are
+**BLOCKED**. Maintain #87/#116/#88 open until their respective exit requirements
+are met.
