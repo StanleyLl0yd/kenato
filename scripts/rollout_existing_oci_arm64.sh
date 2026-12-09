@@ -21,11 +21,14 @@ artifact_dir="$2"
 expected_source="$3"
 # Hard-pin the previously source-verified GitHub Actions artifact. A checksum
 # carried inside the same untrusted archive is not an independent trust anchor.
-pinned_source=7b08a860e2cdf8b4369fc8206bcb96dd1aa82eeb
-pinned_binary=a50e1eb8456c29a582d440698079cc44f4f16ffb5fe824be7ece598e198a48fb
+pinned_source=e47c4b14ed9a930bf523cd12056df72d1ebbd63d
+pinned_binary=445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8
 [[ "$expected_source" == "$pinned_source" ]] || {
   echo 'Unreviewed backend source revision' >&2; exit 1;
 }
+if [[ "$expected_source" == 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d' ]]; then
+  echo 'Deployment disabled pending a newly reviewed main artifact.' >&2; exit 1
+fi
 if (( EUID != 0 )); then
   echo 'ERROR: run as root on the authorized EXISTING OCI host.' >&2
   exit 2

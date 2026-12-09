@@ -289,7 +289,7 @@ Mitigations through completed M3 and implemented M4 messaging:
 - cancellation propagation before destructive/network boundaries and explicit cancellation suppression where a post-success durable commit is mandatory;
 - M4 text at most 16 KiB, ciphertext at most 64 KiB, encoded envelope at most 96 KiB and WSS frame at most 100 KiB;
 - M4 message lifetime at most 72 hours and auth challenge lifetime at most 30 seconds;
-- M4 mailbox at most 500 messages / 16 MiB per recipient, 1,000 / 32 MiB per sender, and 100,000 / 256 MiB globally;
+- M4 mailbox at most 500 messages / 16 MiB per recipient, 1,000 / 32 MiB per sender, and 100,000 / 256 MiB globally; per-connection in-flight mailbox tracking is independently capped at 500 entries and pruned by expiry on drain;
 - M4 retained delivery pages at most 50 and physical cleanup batches at most 1,000 rows;
 - M4 active authenticated registry at most 128 peers and unauthenticated handshakes at most 32;
 - M4 per-peer outbound queue at most 4 frames and concurrent sends at most 4;

@@ -507,7 +507,7 @@ type messagingPeer struct {
 
 	workers         sync.WaitGroup
 	mailboxMu       sync.Mutex
-	mailboxInflight map[string]struct{}
+	mailboxInflight map[string]int64
 }
 
 func newMessagingPeer(conn *websocket.Conn, identityID []byte) *messagingPeer {
@@ -521,7 +521,7 @@ func newMessagingPeer(conn *websocket.Conn, identityID []byte) *messagingPeer {
 		outbound:        make(chan []byte, messagingOutboundQueueDepth),
 		sendOps:         make(chan struct{}, maxConcurrentSendOpsPerPeer),
 		wakeDrain:       make(chan struct{}, 1),
-		mailboxInflight: make(map[string]struct{}),
+		mailboxInflight: make(map[string]int64),
 	}
 }
 
@@ -574,15 +574,29 @@ func (p *messagingPeer) mailboxKey(senderIdentityID, messageID []byte) string {
 	return string(senderIdentityID) + string(messageID)
 }
 
-func (p *messagingPeer) markMailboxInflight(senderIdentityID, messageID []byte) bool {
+func (p *messagingPeer) markMailboxInflight(senderIdentityID, messageID []byte, expiresAt int64) bool {
 	key := p.mailboxKey(senderIdentityID, messageID)
 	p.mailboxMu.Lock()
 	defer p.mailboxMu.Unlock()
 	if _, exists := p.mailboxInflight[key]; exists {
 		return false
 	}
-	p.mailboxInflight[key] = struct{}{}
+	if len(p.mailboxInflight) >= messaging.MaxMailboxMessagesPerRecipient {
+		return false
+	}
+	p.mailboxInflight[key] = expiresAt
 	return true
+}
+
+// A durable mailbox row can expire without an ACK while the socket remains open.
+func (p *messagingPeer) pruneMailboxInflight(now int64) {
+	p.mailboxMu.Lock()
+	defer p.mailboxMu.Unlock()
+	for key, expiresAt := range p.mailboxInflight {
+		if expiresAt <= now {
+			delete(p.mailboxInflight, key)
+		}
+	}
 }
 
 func (p *messagingPeer) clearMailboxInflight(senderIdentityID, messageID []byte) {

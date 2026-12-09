@@ -11,6 +11,8 @@ class LocalIdentityRepository internal constructor(
     private val stateStore: IdentityStateStore,
     private val clock: IdentityClock,
 ) {
+    private var commitUncertain = false
+
     @Synchronized
     fun loadOrCreate(): IdentityBundle {
         val existing = loadValidatedStateOrNull()
@@ -103,10 +105,13 @@ class LocalIdentityRepository internal constructor(
      */
     @Synchronized
     fun resetLocalIdentityForRecovery() {
+        requireCertainCommit()
+        commitUncertain = true
         if (!stateStore.clear()) {
             throw IdentityPersistenceException("Unable to clear persisted local identity state")
         }
         keyBackend.deleteManagedKeys()
+        commitUncertain = false
     }
 
     private fun createNewIdentity(): LocalIdentityState {
@@ -156,6 +161,7 @@ class LocalIdentityRepository internal constructor(
             ?: throw IdentityStateException("Local identity has not been initialized")
 
     private fun loadValidatedStateOrNull(): LocalIdentityState? {
+        requireCertainCommit()
         val encoded = stateStore.read()
         if (encoded == null) {
             if (keyBackend.hasAnyManagedKey()) {
@@ -235,8 +241,17 @@ class LocalIdentityRepository internal constructor(
 
     private fun persist(state: LocalIdentityState) {
         val encoded = IdentityStateCodec.encode(state)
+        // A failed synchronous write may still change the process-local store view.
+        commitUncertain = true
         if (!stateStore.write(encoded)) {
             throw IdentityPersistenceException("Unable to commit local identity state")
+        }
+        commitUncertain = false
+    }
+
+    private fun requireCertainCommit() {
+        if (commitUncertain) {
+            throw IdentityPersistenceException("Local identity persistence is uncertain; restart required")
         }
     }
 
