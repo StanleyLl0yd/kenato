@@ -97,6 +97,9 @@ fi
 readelf -W -h -l -d --dyn-syms "$OUT/libjingle_peerconnection_so.so" > "$E/elf-readelf.txt"
 python3 "$KENATO/scripts/inspect_upstream_webrtc_aar.py" \
   "$ROOT/output/libwebrtc.aar" "$OUT" "$E/aar-inventory.json"
+# Verify internal Java class closure independently from the JNI/ELF inventory.
+python3 "$KENATO/scripts/verify_upstream_webrtc_java.py" \
+  "$ROOT/output/libwebrtc.aar" "$E/java-class-closure.json"
 # Retain generated licensing evidence outside the candidate binary.
 find "$ROOT/output" -maxdepth 1 -type f -printf '%f\n' | sort > "$E/output-files.txt"
 license_count=0

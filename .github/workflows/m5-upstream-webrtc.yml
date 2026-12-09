@@ -7,6 +7,8 @@ on:
       - '.github/workflows/m5-upstream-webrtc.yml'
       - 'scripts/build_upstream_webrtc_android.sh'
       - 'scripts/inspect_upstream_webrtc_aar.py'
+      - 'scripts/verify_upstream_webrtc_java.py'
+      - 'scripts/test_verify_upstream_webrtc_java.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
 
 permissions: {}
@@ -33,7 +35,8 @@ jobs:
         run: |
           python3 scripts/verify_ci_supply_chain.py
           bash -n scripts/build_upstream_webrtc_android.sh
-          python3 -m py_compile scripts/inspect_upstream_webrtc_aar.py
+          python3 -m py_compile scripts/inspect_upstream_webrtc_aar.py scripts/verify_upstream_webrtc_java.py
+          python3 scripts/test_verify_upstream_webrtc_java.py
 
       - name: Prepare disposable hosted runner
         run: |
