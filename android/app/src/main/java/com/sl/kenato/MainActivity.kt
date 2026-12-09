@@ -128,7 +128,7 @@ private fun KenatoApp(
     val storageSetupRequired = M5VoiceUiSnapshotGuard.requiresStorageSetup(
         context.packageName == "com.sl.kenato.m160voice", state,
     )
-    val requestedScreen = if (storageSetupRequired) "Setup" else requestedScreen
+    val selectedScreen = if (storageSetupRequired) "Setup" else requestedScreen
     // Navigation only: never persist a peer-specific screen or plaintext draft in SavedState.
     var openConversationPeer by remember { mutableStateOf<String?>(null) }
     val screenScroll = rememberScrollState()
