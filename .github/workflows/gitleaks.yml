@@ -33,3 +33,5 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITLEAKS_ENABLE_COMMENTS: "false"
+      - name: Verify reviewed historical exception and full-history coverage
+        run: python3 scripts/verify_gitleaks_history.py
