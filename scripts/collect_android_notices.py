@@ -139,6 +139,8 @@ SOURCE_NOTICES = {
         (
             "okhttp-5.5.1/LICENSE",
             "okhttp-5.5.1/PUBLIC-SUFFIX-NOTICE",
+            "okhttp-5.5.1/MPL-2.0",
+            "okhttp-5.5.1/PUBLIC-SUFFIX-SOURCE",
             "okhttp-5.5.1/COPYRIGHT",
         ),
     ),

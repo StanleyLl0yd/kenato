@@ -8,6 +8,7 @@ import warnings
 import zipfile
 
 from collect_android_notices import SOURCE_NOTICES, collect, source_notices
+from verify_native_notices import verify_public_suffix_list
 
 
 class AndroidNoticesTest(unittest.TestCase):
@@ -109,6 +110,29 @@ class AndroidNoticesTest(unittest.TestCase):
                 self.assertTrue(all(origin == source and data for _, origin, data in notices))
                 with self.assertRaisesRegex(ValueError, "artifact digest mismatch"):
                     list(source_notices(label, "0" * 64))
+
+    def test_packaged_public_suffix_list_exact_bytes(self):
+        fixture = b"synthetic PSL database"
+        name = "assets/PublicSuffixDatabase.list"
+        with patch("verify_native_notices.PSL_SIZE", len(fixture)), \
+                patch("verify_native_notices.PSL_SHA256", hashlib.sha256(fixture).hexdigest()):
+            verify_public_suffix_list(self.archive("app.apk", [(name, fixture)]))
+            verify_public_suffix_list(self.archive("app.aab", [("base/" + name, fixture)]))
+            bad_entries = [
+                [],
+                [(name, b"wrong size")],
+                [(name, b"x" * len(fixture))],
+                [("base/" + name, fixture)],
+                [(name, fixture), (name, fixture)],
+            ]
+            for entries in bad_entries:
+                with self.subTest(entries=entries), warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    path = self.archive("bad.apk", entries)
+                    with self.assertRaisesRegex(ValueError, "Public Suffix List"):
+                        verify_public_suffix_list(path)
+            with self.assertRaisesRegex(ValueError, "Public Suffix List"):
+                verify_public_suffix_list(self.archive("bad.aab", [(name, fixture)]))
 
     def test_bounds_and_unknown_archive_type(self):
         path = self.archive("large.jar", [("LICENSE", b"text")])
