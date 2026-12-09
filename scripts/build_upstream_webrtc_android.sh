@@ -81,12 +81,32 @@ sha256sum -c <<'HASHES'
 4d24cd0ad9fcb85ae3381aa4ef649c5e21c23cfcc27ed4425f6aa8ad1c26fc9f  api/audio_codecs/builtin_audio_decoder_factory.cc
 1b5330e07141a60ca7d0400b47e760825c022ceed61b0fcc94b803f80eff0066  api/audio_codecs/builtin_audio_encoder_factory.cc
 HASHES
+# Correct the demonstrated missing JNI Java classes using the exact M160
+# build-only fix. Both build files are in different Git repositories.
+stage=jni_packaging_patch
+jni_patch="$KENATO/docs/development/research/m160-android-jni-packaging.patch"
+test "$(git hash-object "$jni_patch")" = c91c4e43686ff4038830f42542b8ee0c4feff63c
+test "$(git -C third_party rev-parse HEAD)" = 25b02f67ef06630fe75ed7aac886333f3e48099e
+test "$(git hash-object sdk/android/BUILD.gn | cut -c1-10)" = 828aff652a
+test "$(git hash-object third_party/jni_zero/BUILD.gn | cut -c1-10)" = 1984ccc22e
+git -C third_party diff --exit-code HEAD --
+git apply --check --include=sdk/android/BUILD.gn "$jni_patch"
+git -C third_party apply --check -p2 --include=jni_zero/BUILD.gn "$jni_patch"
+git apply --include=sdk/android/BUILD.gn "$jni_patch"
+git -C third_party apply -p2 --include=jni_zero/BUILD.gn "$jni_patch"
+test "$(git hash-object sdk/android/BUILD.gn | cut -c1-10)" = f6bcecb2e5
+test "$(git hash-object third_party/jni_zero/BUILD.gn | cut -c1-10)" = 5fd3471977
+test "$(git -C third_party diff --name-only HEAD --)" = jni_zero/BUILD.gn
 git diff --binary HEAD -- > "$E/actual-source.patch"
-test "$(git diff --name-only HEAD -- | wc -l)" -eq 3
+git -C third_party diff --binary HEAD -- > "$E/actual-third-party.patch"
+test "$(git diff --name-only HEAD -- | wc -l)" -eq 4
+cp "$KENATO/docs/development/research/m160-android-jni-packaging.LICENSE" "$E/packaging-patch-LICENSE"
+cp "$KENATO/docs/development/research/m160-android-jni-packaging.NOTICE" "$E/packaging-patch-NOTICE"
 sha256sum tools_webrtc/android/build_aar.py DEPS > "$E/build-inputs.sha256"
 python3 tools_webrtc/android/build_aar.py --help > "$E/build-help.txt"
 
-# Only upstream's Android build system. No publisher patches, remote build,
+# Only upstream's Android build system, with reviewed build-only JNI correction.
+# No publisher proxy/runtime patches, remote build,
 # signing, native execution, or application dependency/permission changes.
 stage=compile
 mkdir "$ROOT/output"
@@ -173,6 +193,8 @@ printf '%s\n' "$java_rc" > "$E/java-closure-exit-code.txt"
 stage=final_gates
 test "$license_count" -gt 0
 git diff --binary HEAD -- | cmp - "$E/actual-source.patch"
+git -C third_party diff --binary HEAD -- | cmp - "$E/actual-third-party.patch"
+test "$(git -C third_party rev-parse HEAD)" = 25b02f67ef06630fe75ed7aac886333f3e48099e
 test "$(git rev-parse HEAD)" = "$UPSTREAM"
 grep_status=0
 grep -iE 'g722' "$E/native-gn-deps.txt" "$E/java-gn-deps.txt" > "$E/g722-graph-matches.txt" || grep_status=$?

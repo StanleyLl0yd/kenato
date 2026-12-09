@@ -74,9 +74,14 @@ def parse_query(text):
             kind, value = "implicit", value[2:]
         else:
             kind = "explicit"
-        if not value or value.startswith("|") or value in seen or "\x00" in value:
+        # A real input can also occur as an order-only dependency.
+        # Preserve both roles; never skip hashing the real input.
+        if (not value or value.startswith("|") or "\x00" in value or
+                (kind, value) in seen or
+                (kind != "order_only" and any((other, value) in seen
+                                              for other in ("explicit", "implicit")))):
             raise ValueError("Invalid or duplicate Ninja input")
-        seen.add(value)
+        seen.add((kind, value))
         rows.append({"kind": kind, "path": value})
         if len(rows) > MAX_INPUTS:
             raise ValueError("Too many Ninja inputs")

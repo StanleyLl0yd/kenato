@@ -14,6 +14,7 @@ on:
       - 'scripts/package_upstream_webrtc_notice.py'
       - 'scripts/test_package_upstream_webrtc_notice.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
+      - 'docs/development/research/m160-android-jni-packaging.*'
 
 permissions: {}
 
@@ -23,7 +24,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build original WebRTC without publisher patches
+    name: Build upstream WebRTC without publisher runtime patches
     if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'm5/upstream-webrtc-build'
     runs-on: ubuntu-24.04
     timeout-minutes: 340

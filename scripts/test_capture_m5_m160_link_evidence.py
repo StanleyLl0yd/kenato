@@ -24,6 +24,19 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(rule, "solink")
         self.assertEqual([x["kind"] for x in rows], ["explicit", "implicit", "order_only"])
 
+    def test_explicit_and_order_only_same_input(self):
+        query = QUERY.replace("c.stamp", "a.o")
+        _, rows = capture.parse_query(query)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "a.o").write_bytes(b"a")
+            (root / "b.a").write_bytes(b"b")
+            self.assertEqual(capture.inventory_inputs(rows, root, root), (2, 0))
+            self.assertEqual(rows[0]["status"], "HASHED")
+            self.assertEqual(rows[2]["status"], "ORDER_ONLY_NOT_HASHED")
+        with self.assertRaises(ValueError):
+            capture.parse_query(query.replace("  outputs:", "    || a.o\n  outputs:"))
+
     def test_invalid_queries(self):
         for query in (QUERY.replace("solink", "phony"), QUERY.replace(capture.TARGET, "other"),
                       QUERY.replace("b.a", "a.o"), QUERY.replace("  outputs:\n", ""),
