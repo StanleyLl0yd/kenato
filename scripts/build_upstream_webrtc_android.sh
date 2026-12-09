@@ -13,7 +13,16 @@ test -d "$RUNNER_TEMP"
 ROOT="$(mktemp -d "$RUNNER_TEMP/kenato-upstream.XXXXXXXX")"
 E="$KENATO/upstream-webrtc-evidence"
 mkdir -m 700 "$E"
-trap 'df -h "$ROOT" > "$E/disk-final.txt"; rm -rf -- "$ROOT"' EXIT
+stage=setup
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  printf 'stage=%s\nexit_code=%s\n' "$stage" "$rc" > "$E/exit-status.txt"
+  df -h "$ROOT" > "$E/disk-final.txt" || true
+  rm -rf -- "$ROOT"
+  exit "$rc"
+}
+trap cleanup EXIT
 printf 'kenato_checkout=%s\nupstream=%s\ndepot_tools=%s\nstatus=BUILD_ONLY_NOT_APPROVAL\n' \
   "$(git -C "$KENATO" rev-parse HEAD)" "$UPSTREAM" "$DEPOT" > "$E/source.txt"
 df -h "$ROOT" > "$E/disk-initial.txt"
@@ -21,6 +30,8 @@ uname -a > "$E/host.txt"
 cat /etc/os-release >> "$E/host.txt"
 dpkg-query -W > "$E/host-packages.txt"
 test "$(df -Pk "$ROOT" | awk 'NR==2 {print $4}')" -ge 31457280
+
+stage=depot_tools
 
 git init -q "$ROOT/depot_tools"
 git -C "$ROOT/depot_tools" remote add origin https://chromium.googlesource.com/chromium/tools/depot_tools.git
@@ -40,9 +51,11 @@ solutions = [{
 target_os = ["android"]
 GCLIENT
 cp .gclient "$E/gclient-config.txt"
+stage=dependency_sync
 gclient sync --no-history --nohooks --revision "src@$UPSTREAM" --jobs 4 2>&1 | tee "$E/sync.log"
 test "$(git -C src rev-parse HEAD)" = "$UPSTREAM"
 git -C src diff --exit-code HEAD --
+stage=dependency_hooks
 gclient runhooks 2>&1 | tee "$E/hooks.log"
 test "$(git -C src rev-parse HEAD)" = "$UPSTREAM"
 test "$(git -C "$ROOT/depot_tools" rev-parse HEAD)" = "$DEPOT"
@@ -53,6 +66,7 @@ cd src
 cp DEPS "$E/upstream-DEPS.txt"
 cp LICENSE "$E/upstream-LICENSE.txt"
 cp PATENTS "$E/upstream-PATENTS.txt"
+stage=source_patch
 patch="$KENATO/docs/development/research/m160-g722-factory-only.patch"
 echo "6629b6ba9dbc200fb5f6e81e38d931d106d630402226a4e696b806f11e925110  $patch" | sha256sum -c -
 sha256sum -c <<'HASHES'
@@ -74,6 +88,7 @@ python3 tools_webrtc/android/build_aar.py --help > "$E/build-help.txt"
 
 # Only upstream's Android build system. No publisher patches, remote build,
 # signing, native execution, or application dependency/permission changes.
+stage=compile
 mkdir "$ROOT/output"
 python3 tools_webrtc/android/build_aar.py \
   --build-dir "$PWD/out_kenato" --output "$ROOT/output/libwebrtc.aar" \
@@ -84,6 +99,21 @@ python3 tools_webrtc/android/build_aar.py \
   2>&1 | tee "$E/build.log"
 
 OUT="$PWD/out_kenato/arm64-v8a"
+stage=artifact_inventory
+# Record the AAR identity before any later validation can reject it.
+sha256sum "$ROOT/output/libwebrtc.aar" > "$E/output.sha256"
+# Retain generated licensing evidence outside the candidate binary.
+find "$ROOT/output" -maxdepth 1 -type f -printf '%f\n' | sort > "$E/output-files.txt"
+license_count=0
+for name in THIRD_PARTY_LICENSES.md LICENSE.md NOTICE; do
+  if test -f "$ROOT/output/$name" && test ! -L "$ROOT/output/$name"; then
+    cp "$ROOT/output/$name" "$E/generated-$name"
+    license_count=$((license_count + 1))
+  fi
+done
+printf "%s\n" "$license_count" > "$E/generated-license-count.txt"
+sha256sum "$OUT/libjingle_peerconnection_so.so" >> "$E/output.sha256"
+stage=dependency_graph
 cp "$OUT/args.gn" "$E/args.gn"
 python3 "$ROOT/depot_tools/gn.py" desc "$OUT" //sdk/android:libjingle_peerconnection_so deps --all > "$E/native-gn-deps.txt"
 python3 "$ROOT/depot_tools/gn.py" desc "$OUT" //sdk/android:libwebrtc deps --all > "$E/java-gn-deps.txt"
@@ -94,28 +124,25 @@ if ninja -C "$OUT" -t query libjingle_peerconnection_so.so > "$E/ninja-query.txt
 else
   echo "LINK_EDGE_UNRESOLVED" > "$E/link-status.txt"
 fi
+stage=elf_inventory
 readelf -W -h -l -d --dyn-syms "$OUT/libjingle_peerconnection_so.so" > "$E/elf-readelf.txt"
 python3 "$KENATO/scripts/inspect_upstream_webrtc_aar.py" \
   "$ROOT/output/libwebrtc.aar" "$OUT" "$E/aar-inventory.json"
 # Verify internal Java class closure independently from the JNI/ELF inventory.
+stage=java_closure
 python3 "$KENATO/scripts/verify_upstream_webrtc_java.py" \
   "$ROOT/output/libwebrtc.aar" "$E/java-class-closure.json"
-# Retain generated licensing evidence outside the candidate binary.
-find "$ROOT/output" -maxdepth 1 -type f -printf '%f\n' | sort > "$E/output-files.txt"
-license_count=0
-for name in THIRD_PARTY_LICENSES.md LICENSE.md NOTICE; do
-  if test -f "$ROOT/output/$name" && test ! -L "$ROOT/output/$name"; then
-    cp "$ROOT/output/$name" "$E/generated-$name"
-    license_count=$((license_count + 1))
-  fi
-done
+stage=final_gates
 test "$license_count" -gt 0
-sha256sum "$ROOT/output/libwebrtc.aar" "$OUT/libjingle_peerconnection_so.so" > "$E/output.sha256"
 git diff --binary HEAD -- | cmp - "$E/actual-source.patch"
 test "$(git rev-parse HEAD)" = "$UPSTREAM"
-if grep -iE 'g722' "$E/native-gn-deps.txt" "$E/java-gn-deps.txt" > "$E/g722-graph-matches.txt"; then
-  echo "G722 still present in evaluated GN closure; stop." >&2
-  exit 1
-fi
+grep_status=0
+grep -iE 'g722' "$E/native-gn-deps.txt" "$E/java-gn-deps.txt" > "$E/g722-graph-matches.txt" || grep_status=$?
+case "$grep_status" in
+  0) echo "G722 still present in evaluated GN closure; stop." >&2; exit 1 ;;
+  1) ;;
+  *) echo "G722 graph inspection failed; stop." >&2; exit "$grep_status" ;;
+esac
+stage=complete
 printf '%s\n' 'BUILT_STATIC_CANDIDATE_ONLY; no native, license, CVE or release approval.' > "$E/result.txt"
 # The unapproved AAR stays on this ephemeral runner. Only evidence is uploaded.
