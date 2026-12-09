@@ -195,6 +195,71 @@ internal object M5SessionMigrationProbe {
                 check(requireNotNull(repo.currentState(owner)).sessions.single().sessionId == inbound.sessionId)
                 check(reopenedEpochs.epochIds().size == 1)
                 pass("M04")
+
+                begin("M05")
+                // Restore an authentic older KAE2 file, not its retired Keystore epoch.
+                val newestEnvelope = requireNotNull(epochFile.read())
+                val newestEpoch = reopenedEpochs.epochIds().single()
+                check(newestEpoch != committedEpoch)
+                check(!newestEnvelope.contentEquals(committedEnvelope))
+                val newestPlaintext = requireNotNull(reopened.read())
+                try {
+                    check(epochFile.write(committedEnvelope))
+                    val rollbackKeys = AndroidKeystoreSessionEpochKeyBackend()
+                    val rollback = EpochBoundSessionStateStore(
+                        AtomicFileSessionStateStore(
+                            context, EpochBoundSessionStateStore.MAX_PERSISTED_BYTES, SessionFileSlot.EPOCH_BOUND,
+                        ),
+                        rollbackKeys,
+                    )
+                    check(rollbackKeys.epochIds() == setOf(newestEpoch))
+                    expectDenied { rollback.read()?.fill(0) }
+                    expectDenied { rollback.write(newestPlaintext) }
+                    check(rollbackKeys.epochIds() == setOf(newestEpoch))
+                    check(requireNotNull(epochFile.read()).contentEquals(committedEnvelope))
+                    // Restore only the known latest synthetic fixture to stage M06.
+                    // This is test-only file manipulation, not an app recovery API.
+                    check(epochFile.write(newestEnvelope))
+                    val control = requireNotNull(rollback.read())
+                    try {
+                        check(control.contentEquals(newestPlaintext))
+                    } finally {
+                        control.fill(0)
+                    }
+                } finally {
+                    newestPlaintext.fill(0)
+                }
+                pass("M05")
+
+                begin("M06")
+                // A restored pre-import KNS3 file is no longer the matching migration
+                // residue after ratchet advancement; retirement must not accept it.
+                check(!reopenedOld.hasWrappingKey() && reopenedNew.hasWrappingKey())
+                check(legacy.read() == null)
+                check(legacy.write(before))
+                val restored = LegacySessionActivation(
+                    AtomicFileSessionStateStore(context, slot = SessionFileSlot.LEGACY),
+                    EpochBoundSessionStateStore(
+                        AtomicFileSessionStateStore(
+                            context, EpochBoundSessionStateStore.MAX_PERSISTED_BYTES, SessionFileSlot.EPOCH_BOUND,
+                        ),
+                        AndroidKeystoreSessionEpochKeyBackend(),
+                    ),
+                    reopenedOld, reopenedNew,
+                    LegacySessionUpgrade(reopenedOld, reopenedNew, engine::inspectAccount, engine::inspectSession),
+                )
+                check(restored.state() == SessionActivationState.RETIREMENT_PENDING)
+                expectDenied { restored.activate(owner, contactBytes) }
+                expectDenied { restored.finishRetirement(owner, contactBytes) }
+                check(restored.state() == SessionActivationState.RETIREMENT_PENDING)
+                check(!reopenedOld.hasWrappingKey() && reopenedNew.hasWrappingKey())
+                check(reopenedEpochs.epochIds() == setOf(newestEpoch))
+                check(requireNotNull(legacy.read()).contentEquals(before))
+                check(requireNotNull(epochFile.read()).contentEquals(newestEnvelope))
+                check(requireNotNull(contacts.read()).contentEquals(contactBytes))
+                check(requireNotNull(history.read()).contentEquals(historyBytes))
+                // Retain the rejected synthetic fixture until probe uninstall.
+                pass("M06")
             } finally {
                 keysToErase.forEach { it.fill(0) }
             }
