@@ -21,14 +21,12 @@ artifact_dir="$2"
 expected_source="$3"
 # Hard-pin the previously source-verified GitHub Actions artifact. A checksum
 # carried inside the same untrusted archive is not an independent trust anchor.
-pinned_source=e47c4b14ed9a930bf523cd12056df72d1ebbd63d
-pinned_binary=445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8
+pinned_source=e4ca9fcfc09a4e332f8719cb6a855b75c81de657
+pinned_binary=231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4
+pinned_notices=83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d
 [[ "$expected_source" == "$pinned_source" ]] || {
   echo 'Unreviewed backend source revision' >&2; exit 1;
 }
-if [[ "$expected_source" == 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d' ]]; then
-  echo 'Deployment disabled pending a newly reviewed main artifact.' >&2; exit 1
-fi
 if (( EUID != 0 )); then
   echo 'ERROR: run as root on the authorized EXISTING OCI host.' >&2
   exit 2
@@ -42,7 +40,7 @@ for cmd in systemctl sha256sum readelf install mktemp cp mv ss curl awk grep sta
   command -v "$cmd" >/dev/null || { echo "Missing required command: $cmd" >&2; exit 1; }
 done
 [[ -d "$artifact_dir" && ! -L "$artifact_dir" ]] || { echo 'Invalid artifact directory' >&2; exit 1; }
-for f in "$binary" SHA256SUMS GO_BUILD_INFO.txt PROVENANCE.txt; do
+for f in "$binary" SHA256SUMS GO_BUILD_INFO.txt PROVENANCE.txt THIRD_PARTY_NOTICES.txt; do
   [[ -f "$artifact_dir/$f" && ! -L "$artifact_dir/$f" ]] || {
     echo "Missing or linked artifact member: $f" >&2
     exit 1
@@ -67,6 +65,10 @@ grep -Fxq 'source_ref=refs/heads/main' "$artifact_dir/PROVENANCE.txt"
 grep -Fxq 'goos=linux' "$artifact_dir/PROVENANCE.txt"
 grep -Fxq 'goarch=arm64' "$artifact_dir/PROVENANCE.txt"
 grep -Fxq 'cgo_enabled=0' "$artifact_dir/PROVENANCE.txt"
+grep -Fxq "third_party_notices_sha256=$pinned_notices" "$artifact_dir/PROVENANCE.txt"
+[[ "$(sha256sum "$artifact_dir/THIRD_PARTY_NOTICES.txt" | awk '{print $1}')" == "$pinned_notices" ]] || {
+  echo 'Artifact notice SHA-256 mismatch' >&2; exit 1;
+}
 grep -Fq 'go1.27.4' "$artifact_dir/GO_BUILD_INFO.txt"
 grep -Fq "vcs.revision=$expected_source" "$artifact_dir/GO_BUILD_INFO.txt"
 grep -Fq 'vcs.modified=false' "$artifact_dir/GO_BUILD_INFO.txt"
@@ -118,6 +120,12 @@ install -o root -g root -m 0700 "$artifact_dir/$binary" "$work/candidate"
 [[ "$(sha256sum "$work/candidate" | awk '{print $1}')" == "$expected_binary" ]] || {
   echo 'Private staged candidate checksum mismatch' >&2; exit 1;
 }
+# Retain the exact accompanying redistribution notice with the rollout evidence.
+install -o root -g root -m 0600 "$artifact_dir/THIRD_PARTY_NOTICES.txt" "$work/THIRD_PARTY_NOTICES.txt"
+[[ "$(sha256sum "$work/THIRD_PARTY_NOTICES.txt" | awk '{print $1}')" == "$pinned_notices" ]] || {
+  echo 'Private staged notice checksum mismatch' >&2; exit 1;
+}
+sync -f "$work/THIRD_PARTY_NOTICES.txt"
 cp --preserve=mode,ownership,timestamps "$target" "$work/previous"
 sync -f "$work/previous"
 [[ "$(sha256sum "$work/previous" | awk '{print $1}')" == "$(sha256sum "$target" | awk '{print $1}')" ]] || {

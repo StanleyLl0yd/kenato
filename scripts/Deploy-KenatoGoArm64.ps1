@@ -24,13 +24,11 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 # Verify only the reviewed replacement artifact before permitting any SSH.
-$sourceSha = 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d'
-$expectedZipSha = 'f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b'
-$expectedElfSha = '445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8'
-$expectedRootHelperSha = '6b65de502b431d4add4f881f5350d499f59c5ca8ffa414ac1d5f8bd23c0cd9d6'
-if ($Apply -and $sourceSha -ceq 'e47c4b14ed9a930bf523cd12056df72d1ebbd63d') {
-    throw 'Deployment disabled pending a newly reviewed main artifact.'
-}
+$sourceSha = 'e4ca9fcfc09a4e332f8719cb6a855b75c81de657'
+$expectedZipSha = '68b83f5045eb064b4ffac2a1af5c2a33fe8c8725e3426fb9b318614f073010e4'
+$expectedElfSha = '231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4'
+$expectedNoticesSha = '83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d'
+$expectedRootHelperSha = 'da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949'
 $zipSha = (Get-FileHash -LiteralPath $ArtifactZip -Algorithm SHA256).Hash.ToLowerInvariant()
 
 if ($zipSha -cne $expectedZipSha) {
@@ -45,11 +43,12 @@ try {
         'kenato-server-linux-arm64',
         'SHA256SUMS',
         'GO_BUILD_INFO.txt',
-        'PROVENANCE.txt'
+        'PROVENANCE.txt',
+        'THIRD_PARTY_NOTICES.txt'
     )
-    $actualFiles = @(Get-ChildItem -LiteralPath $stage -File | ForEach-Object Name)
+    $actualFiles = @(Get-ChildItem -LiteralPath $stage -Force | ForEach-Object Name)
     if (@(Compare-Object $expectedFiles $actualFiles).Count -ne 0) {
-        throw 'Unexpected archive contents; expected exactly four verified files.'
+        throw 'Unexpected archive contents; expected exactly five verified files.'
     }
 
     $binary = Join-Path $stage 'kenato-server-linux-arm64'
@@ -62,9 +61,13 @@ try {
         throw 'Unexpected SHA256SUMS contents.'
     }
 
+    $actualNoticesSha = (Get-FileHash -LiteralPath (Join-Path $stage 'THIRD_PARTY_NOTICES.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualNoticesSha -cne $expectedNoticesSha) {
+        throw 'Artifact notice SHA-256 mismatch.'
+    }
     $provenance = Get-Content -LiteralPath (Join-Path $stage 'PROVENANCE.txt') -Raw
     $buildInfo = Get-Content -LiteralPath (Join-Path $stage 'GO_BUILD_INFO.txt') -Raw
-    foreach ($needle in @("source_sha=$sourceSha", 'source_ref=refs/heads/main', 'goos=linux', 'goarch=arm64', 'cgo_enabled=0')) {
+    foreach ($needle in @("source_sha=$sourceSha", 'source_ref=refs/heads/main', 'goos=linux', 'goarch=arm64', 'cgo_enabled=0', "third_party_notices_sha256=$expectedNoticesSha")) {
         if (-not $provenance.Contains($needle)) { throw 'Missing source provenance field.' }
     }
     foreach ($needle in @('go1.27.4', "vcs.revision=$sourceSha", 'vcs.modified=false', 'GOOS=linux', 'GOARCH=arm64', 'CGO_ENABLED=0')) {
