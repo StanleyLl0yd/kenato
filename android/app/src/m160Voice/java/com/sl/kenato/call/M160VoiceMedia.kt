@@ -43,6 +43,7 @@ internal class M160VoiceMedia(
     private val app = context.applicationContext
     private var active: Call? = null
     private var closed = false
+    private val callbackCleanupFailed = AtomicBoolean()
 
     init {
         require(owner.looper != Looper.getMainLooper()) { "Media requires a dedicated owner" }
@@ -222,9 +223,10 @@ internal class M160VoiceMedia(
         override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
         override fun onRenegotiationNeeded() = Unit
         override fun onDataChannel(channel: DataChannel) {
-            enqueue(call) {
-                try { channel.close() } finally { channel.dispose() }
-                fail(call)
+            // JNI transfers a separate reference while retaining the callback's native reference.
+            rejectUnexpectedVoiceResource(channel::dispose) { clean ->
+                if (!clean) callbackCleanupFailed.set(true)
+                enqueue(call) { fail(call) }
             }
         }
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
@@ -291,7 +293,7 @@ internal class M160VoiceMedia(
     }
 
     private fun checkAllowed(key: VoiceCallKey) {
-        check(!closed && authorized(key) &&
+        check(!closed && !callbackCleanupFailed.get() && authorized(key) &&
             app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             "Foreground voice authorization unavailable"
         }
@@ -312,7 +314,7 @@ internal class M160VoiceMedia(
     override fun stop(key: VoiceCallKey): Boolean {
         checkOwner()
         return synchronized(ownerLock) {
-            val call = active?.takeIf { it.key == key } ?: return@synchronized !closed
+            val call = active?.takeIf { it.key == key } ?: return@synchronized !closed && !callbackCleanupFailed.get()
             release(call)
         }
     }
@@ -343,6 +345,7 @@ internal class M160VoiceMedia(
             }
         }
         attempt { call.focus?.let { requireNotNull(app.getSystemService(AudioManager::class.java)).abandonAudioFocusRequest(it) } }
+        if (callbackCleanupFailed.get()) clean = false
         if (!clean) closed = true
         return clean
     }

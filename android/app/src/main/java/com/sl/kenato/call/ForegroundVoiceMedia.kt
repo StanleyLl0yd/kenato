@@ -27,3 +27,15 @@ internal interface ForegroundVoiceMedia : AutoCloseable {
     /** Always available for local teardown even after consent or permission is lost. */
     fun stop(key: VoiceCallKey): Boolean
 }
+
+internal fun rejectUnexpectedVoiceResource(dispose: () -> Unit, reject: (Boolean) -> Unit) {
+    val clean = try {
+        dispose()
+        true
+    } catch (_: Exception) {
+        false
+    } catch (_: LinkageError) {
+        false
+    }
+    reject(clean)
+}
