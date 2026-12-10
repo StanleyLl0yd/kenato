@@ -7,6 +7,7 @@ from pathlib import Path
 import zipfile
 
 import upstream_webrtc_supplemental_notices as supplements
+import finalize_upstream_webrtc_ndk as ndk
 
 MEMBERS = {
     "AndroidManifest.xml": (629, "940cc91a97635746cff2dd05bdeadab7a3f96a1860c5a46bb5c8f4fd37c220a3"),
@@ -82,9 +83,14 @@ def main():
     parser.add_argument("gradle", type=Path)
     parser.add_argument("report", type=Path)
     parser.add_argument("supplemental_directory", type=Path)
+    parser.add_argument("ndk_directory", type=Path)
+    parser.add_argument("crt_evidence", type=Path)
+    parser.add_argument("final_aar", type=Path)
     args = parser.parse_args()
-    size, digest, notice_size, notice_sha = read_aar(
+    base_size, base_digest, base_notice_size, base_notice_sha = read_aar(
         args.aar, supplements.load(args.supplemental_directory))
+    size, digest, notice_size, notice_sha = ndk.finalize(
+        args.aar, args.final_aar, args.ndk_directory, args.crt_evidence)
     if args.gradle.is_symlink() or not args.gradle.is_file() or args.gradle.stat().st_size > 65536:
         raise ValueError("Invalid disposable build script")
     original = args.gradle.read_bytes()
@@ -93,7 +99,9 @@ def main():
     args.gradle.write_bytes(updated)
     report = {
         "scope": "DISPOSABLE_COMPILE_ONLY_NOT_ADMISSION",
-        "source_commit": "506bc77ddab48c86c7e8d9f940aadbfd6fe7f156",
+        "source_commit": "2b236149318e877a72283660b40e1d1f13431f0f",
+        "baseline_aar": {"bytes": base_size, "sha256": base_digest},
+        "baseline_notice": {"bytes": base_notice_size, "sha256": base_notice_sha},
         "aar": {"bytes": size, "sha256": digest},
         "notice": {"bytes": notice_size, "sha256": notice_sha},
         "gradle_before_sha256": sha(original), "gradle_after_sha256": sha(updated),

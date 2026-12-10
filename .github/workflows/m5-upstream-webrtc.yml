@@ -7,6 +7,9 @@ on:
       - '.github/workflows/m5-upstream-webrtc.yml'
       - 'scripts/build_upstream_webrtc_android.sh'
       - 'scripts/capture_upstream_jni_ndk_evidence.sh'
+      - 'scripts/inspect_ndk_r30_crt_notices.py'
+      - 'scripts/finalize_upstream_webrtc_ndk.py'
+      - 'scripts/test_finalize_upstream_webrtc_ndk.py'
       - 'scripts/inspect_upstream_webrtc_aar.py'
       - 'scripts/verify_upstream_webrtc_java.py'
       - 'scripts/test_verify_upstream_webrtc_java.py'
@@ -50,6 +53,7 @@ jobs:
           python3 scripts/test_verify_upstream_webrtc_java.py
           python3 scripts/test_capture_m5_m160_link_evidence.py
           python3 scripts/test_package_upstream_webrtc_notice.py
+          python3 scripts/test_finalize_upstream_webrtc_ndk.py
           python3 scripts/test_adapt_upstream_webrtc_jni.py
 
       - name: Prepare disposable hosted runner
@@ -63,6 +67,16 @@ jobs:
             pkg-config python3 python3-setuptools rsync unzip xz-utils openjdk-11-jdk
           df -h
 
+      - name: Retrieve exact official NDK r30 license materials
+        run: |
+          set -euo pipefail
+          umask 077
+          archive="$(mktemp "$RUNNER_TEMP/ndk-r30.XXXXXX")"
+          trap 'rm -f -- "$archive"' EXIT
+          mkdir "$RUNNER_TEMP/ndk-r30-evidence"
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 --max-filesize 738633529 --output "$archive" https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+          python3 scripts/inspect_ndk_r30_crt_notices.py "$archive" "$RUNNER_TEMP/ndk-r30-evidence"
+
       - name: Compile pinned upstream Android SDK
         timeout-minutes: 310
         run: bash scripts/build_upstream_webrtc_android.sh
@@ -70,7 +84,7 @@ jobs:
       - name: Checkout exact existing Kenato integration candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 506bc77ddab48c86c7e8d9f940aadbfd6fe7f156
+          ref: 2b236149318e877a72283660b40e1d1f13431f0f
           path: upstream-integration-probe
           persist-credentials: false
 
@@ -93,14 +107,17 @@ jobs:
           set -euo pipefail
           umask 077
           e="$GITHUB_WORKSPACE/upstream-webrtc-evidence"
-          aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-local.aar"
-          test "$(git rev-parse HEAD)" = 506bc77ddab48c86c7e8d9f940aadbfd6fe7f156
+          base_aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-local.aar"
+          aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-ndk.aar"
+          cp -a "$RUNNER_TEMP/ndk-r30-evidence" "$e/ndk-r30-official"
+          test "$(git rev-parse HEAD)" = 2b236149318e877a72283660b40e1d1f13431f0f
           git diff --exit-code HEAD --
           test -z "${KENATO_KEYSTORE_PATH:-}${KENATO_KEYSTORE_PASSWORD:-}${KENATO_KEY_ALIAS:-}${KENATO_KEY_PASSWORD:-}"
           python3 scripts/verify_m5_media_boundary.py
           echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
           python3 "$GITHUB_WORKSPACE/scripts/prepare_upstream_kenato_probe.py" \
-            "$aar" android/app/build.gradle.kts "$e/kenato-integration-probe.json" "$e/supplemental-notices"
+            "$base_aar" android/app/build.gradle.kts "$e/kenato-integration-probe.json" "$e/supplemental-notices" \
+            "$e/ndk-r30-official" "$e/ndk-crt-evidence/crt-object-sha256.txt" "$aar"
           test "$(git diff --name-only HEAD --)" = android/app/build.gradle.kts
           git diff --binary HEAD -- android/app/build.gradle.kts > "$e/kenato-probe-pin-only.patch"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 \
@@ -151,7 +168,7 @@ jobs:
       - name: Remove local unapproved packages
         if: always()
         run: |
-          rm -rf -- "$RUNNER_TEMP/kenato-upstream-local"
+          rm -rf -- "$RUNNER_TEMP/kenato-upstream-local" "$RUNNER_TEMP/ndk-r30-evidence"
           rm -rf -- upstream-integration-probe/android/app/build/outputs
 
       - name: Retain static evidence only, even after failure

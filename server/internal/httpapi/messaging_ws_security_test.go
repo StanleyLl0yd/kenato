@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +132,46 @@ func TestMessagingWSSBoundsUnauthenticatedHandshakeFlood(t *testing.T) {
 			status = response.StatusCode
 		}
 		t.Fatalf("handshake overflow status = %d, want 503", status)
+	}
+}
+
+func TestMessagingWSSBoundsHandlersIncludingRetiringConnections(t *testing.T) {
+	s := NewMessagingWebSocketServer(fakeMessagingAuthenticator{}, newFakeMessagingMailbox())
+	for i := 0; i < maxMessagingHandlers; i++ {
+		if !s.beginHandler() {
+			t.Fatalf("handler %d unexpectedly rejected", i)
+		}
+	}
+	// Retiring handlers can remain alive after their identity slot was replaced.
+	// An empty registry and free handshake slots must not permit more handlers.
+	if len(s.peers) != 0 || len(s.handshakeSlots) != 0 {
+		t.Fatal("unexpected registry or handshake occupancy")
+	}
+	if s.beginHandler() {
+		t.Fatal("global handler capacity exceeded")
+	}
+	response := httptest.NewRecorder()
+	s.handle(response, httptest.NewRequest(http.MethodGet, messagingWebSocketPath, nil))
+	if response.Code != http.StatusServiceUnavailable || s.handlers != maxMessagingHandlers {
+		t.Fatalf("overflow status=%d handlers=%d", response.Code, s.handlers)
+	}
+	s.endHandler()
+	if !s.beginHandler() {
+		t.Fatal("completed handler did not release capacity")
+	}
+	for i := 0; i < maxMessagingHandlers; i++ {
+		s.endHandler()
+	}
+	if s.handlers != 0 {
+		t.Fatalf("handler accounting did not return to zero: %d", s.handlers)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := s.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.beginHandler() {
+		t.Fatal("handler admitted after shutdown")
 	}
 }
 

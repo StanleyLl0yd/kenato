@@ -51,6 +51,17 @@ def inventory(data):
         return {item.filename: describe(archive.read(item)) for item in entries}
 
 
+def canonical_zip(members):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", allowZip64=False) as archive:
+        for name in sorted(members):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, members[name], compress_type=zipfile.ZIP_STORED)
+    return buffer.getvalue()
+
+
 def package(aar, notice, output, patents, patch_notice, patch_license, supplemental_texts):
     source = bounded(aar, AAR_LIMIT)
     texts = {
@@ -78,14 +89,7 @@ def package(aar, notice, output, patents, patch_notice, patch_license, supplemen
     members[NOTICE] = combined
     # Store fixed, sorted member bytes without platform-dependent compression
     # or inherited timestamps/extra fields. Inner JAR and ELF are unchanged.
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", allowZip64=False) as archive:
-        for name in sorted(members):
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            info.create_system = 3
-            info.external_attr = 0o100644 << 16
-            archive.writestr(info, members[name], compress_type=zipfile.ZIP_STORED)
-    derived = buffer.getvalue()
+    derived = canonical_zip(members)
     if len(derived) > AAR_LIMIT or inventory(derived) != {**original, NOTICE: describe(combined)}:
         raise ValueError("Derived archive changed original members")
     with output.open("xb") as stream:
