@@ -21,6 +21,8 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+EXPECTED_AAR = (14811746, "364d52f9f90035bd208734d15b23831a8cb9edb2b9447e5dd47fefe5ea41d1e5")
+EXPECTED_NOTICE = (236187, "f97df70c4740062c1d53f3b3b944fe0e6aabf79fc7e2fb66df54be0a2799a658")
 BASE_NOTICE_SIZE = 213413
 BASE_NOTICE_SHA = "e06a0c83c36cb759e9b7fe5c7ed05770d998d540077970ec271ab733306b251e"
 
@@ -29,6 +31,8 @@ def read_aar(path, supplemental_texts):
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 64 * 1024 * 1024:
         raise ValueError("Invalid probe AAR")
     raw = path.read_bytes()
+    if (len(raw), sha(raw)) != EXPECTED_AAR:
+        raise ValueError("Exact canonical AAR mismatch")
     with zipfile.ZipFile(path) as archive:
         if archive.namelist() != sorted([*MEMBERS, "META-INF/NOTICE"]):
             raise ValueError("Unexpected canonical AAR members")
@@ -45,7 +49,8 @@ def read_aar(path, supplemental_texts):
             raise ValueError("Unexpected combined NOTICE metadata")
         notice = archive.read(entry)
         base = notice[:BASE_NOTICE_SIZE]
-        if sha(base) != BASE_NOTICE_SHA or notice != supplements.append(base, supplemental_texts):
+        if ((len(notice), sha(notice)) != EXPECTED_NOTICE
+                or sha(base) != BASE_NOTICE_SHA or notice != supplements.append(base, supplemental_texts)):
             raise ValueError("Exact combined NOTICE mismatch")
     return len(raw), sha(raw), len(notice), sha(notice)
 
