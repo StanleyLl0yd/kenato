@@ -1,0 +1,3 @@
+Build-only Android JNI packaging correction from Shiguredo webrtc-build, exact commit 0e4ac19e375bd93004d6ea14daeab3f50afcb04d, patches/android_jni_zero_generated_java.patch (Git blob c91c4e43686ff4038830f42542b8ee0c4feff63c).
+https://github.com/shiguredo-webrtc-build/webrtc-build/blob/0e4ac19e375bd93004d6ea14daeab3f50afcb04d/patches/android_jni_zero_generated_java.patch
+Apache License 2.0; original LICENSE retained. Kenato applies the build-file changes to separate upstream Git repositories with pre/postimage checks. No publisher proxy/runtime code is used. Retain applicable patch notices in the eventual distribution; no distribution approval implied.
