@@ -37,12 +37,16 @@ class ForegroundVoiceCallExecutionTest {
         var offers = 0
         var answers = 0
         var remoteAnswers = 0
+        var failRemoteAnswer = false
         var authorizations = 0
         var stops = 0
         var closes = 0
         override fun offer(key: VoiceCallKey) { offers++ }
         override fun answer(key: VoiceCallKey, authenticatedOffer: ByteArray) { answers++ }
-        override fun remoteAnswer(key: VoiceCallKey, authenticatedAnswer: ByteArray) { remoteAnswers++ }
+        override fun remoteAnswer(key: VoiceCallKey, authenticatedAnswer: ByteArray) {
+            remoteAnswers++
+            if (failRemoteAnswer) status(key, VoiceMediaStatus.FAILED)
+        }
         override fun authorizeAudio(key: VoiceCallKey) { authorizations++ }
         override fun stop(key: VoiceCallKey): Boolean { stops++; return true }
         override fun close() { closes++ }
@@ -90,6 +94,31 @@ class ForegroundVoiceCallExecutionTest {
         assertFalse(teardownFailed)
         m.local(key, VoiceSignalKind.OFFER, offer)
         assertEquals(listOf(VoiceSignalKind.OFFER, VoiceSignalKind.HANGUP), sent)
+    }
+
+    @Test fun synchronousRemoteAnswerFailureRetiresMediaWithoutAuthorizingOrAbortingOwner() {
+        val e = engine()
+        e.dial(peer)
+        val key = requireNotNull(e.snapshot().active)
+        val m = requireNotNull(driver)
+        m.local(key, VoiceSignalKind.OFFER, offer)
+        m.failRemoteAnswer = true
+        next = signal(key, VoiceSignalKind.ANSWER, answer)
+        e.receive(peer, ByteArray(16) { 3 })
+        assertEquals(VoiceCallPhase.IDLE, e.snapshot().phase)
+        assertTrue(e.failure)
+        assertEquals(1, m.remoteAnswers)
+        assertEquals(0, m.authorizations)
+        assertEquals(1, m.stops)
+        assertEquals(1, m.closes)
+        assertFalse(teardownFailed)
+        e.dial(peer)
+        val retry = requireNotNull(e.snapshot().active)
+        assertNotEquals(key, retry)
+        assertFalse(e.failure)
+        m.status(key, VoiceMediaStatus.FAILED)
+        assertEquals(retry, e.snapshot().active)
+        assertEquals(0, requireNotNull(driver).authorizations)
     }
 
     @Test fun incomingOfferDoesNotCreateMediaUntilExplicitAccept() {

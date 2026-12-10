@@ -133,8 +133,13 @@ internal class ForegroundVoiceCallExecution(
                 if (snapshot().direction == VoiceCallDirection.OUTGOING) {
                     val answer = requireNotNull(claimed)
                     check(answer.kind == VoiceSignalKind.ANSWER && keyOf(answer) == key)
-                    requireNotNull(media).remoteAnswer(key, answer.payload)
-                    requireNotNull(media).authorizeAudio(key)
+                    val current = requireNotNull(media)
+                    current.remoteAnswer(key, answer.payload)
+                    // The driver can report failure and retire itself synchronously.
+                    if (media === current && mediaKey == key && snapshot().active == key) {
+                        check(permitted(key))
+                        current.authorizeAudio(key)
+                    }
                 }
             }
             VoiceCallEffectKind.SEND_REJECT -> sendControl(key, VoiceSignalKind.REJECT)
@@ -163,8 +168,13 @@ internal class ForegroundVoiceCallExecution(
             (kind == VoiceSignalKind.ANSWER && snapshot().phase == VoiceCallPhase.CONNECTING &&
                 snapshot().direction == VoiceCallDirection.INCOMING))
         VoiceAudioSdp.decode(body, kind)
+        val current = requireNotNull(media)
         send(key, kind, body)
-        if (kind == VoiceSignalKind.ANSWER) requireNotNull(media).authorizeAudio(key)
+        if (kind == VoiceSignalKind.ANSWER && media === current &&
+            mediaKey == key && snapshot().active == key) {
+            check(permitted(key))
+            current.authorizeAudio(key)
+        }
     }
 
     private fun mediaStatus(key: VoiceCallKey, status: VoiceMediaStatus) = execute {
