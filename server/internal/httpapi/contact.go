@@ -259,8 +259,8 @@ func newCryptoGate(clock func() time.Time) *cryptoGate {
 }
 
 func (g *cryptoGate) acquire() (func(), bool) {
-	now := g.clock()
 	g.mu.Lock()
+	now := g.clock()
 	if now.Sub(g.windowStart) >= cryptoRateWindowDuration || now.Before(g.windowStart) {
 		g.windowStart = now
 		g.operations = 0
