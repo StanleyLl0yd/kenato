@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"testing"
@@ -117,5 +119,59 @@ func TestMailboxInflightHasHardCapacity(t *testing.T) {
 	peer.pruneMailboxInflight(2_000)
 	if !peer.markMailboxInflight(senderID, messageID, 2_001) || len(peer.mailboxInflight) != 1 {
 		t.Fatal("expired entries did not release in-flight capacity")
+	}
+}
+
+type transientDrainMailbox struct {
+	*fakeMessagingMailbox
+	attempts int
+}
+
+func (m *transientDrainMailbox) Deliveries(ctx context.Context, recipient []byte, limit int) ([]messaging.MailboxDelivery, error) {
+	m.attempts++
+	if m.attempts == 1 {
+		return nil, errors.New("temporary read failure")
+	}
+	return m.fakeMessagingMailbox.Deliveries(ctx, recipient, limit)
+}
+
+func TestMessagingMailboxDrainRecoversWithoutAnotherWake(t *testing.T) {
+	mailbox := &transientDrainMailbox{fakeMessagingMailbox: newFakeMessagingMailbox()}
+	senderID, recipientID := testIdentity(0x71), testIdentity(0x72)
+	envelope := testEnvelope(senderID, recipientID, 0x73)
+	encoded, err := messaging.EncodeEnvelope(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox.deliveries[string(recipientID)] = []messaging.MailboxDelivery{{
+		SenderIdentityID: senderID, RecipientIdentityID: recipientID,
+		MessageID: envelope.MessageID, ExpiresAtUnixSeconds: envelope.ExpiresAtUnixSeconds,
+		EncodedEnvelope: encoded,
+	}}
+	s := NewMessagingWebSocketServer(fakeMessagingAuthenticator{}, mailbox)
+	peer := newMessagingPeer(nil, recipientID)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		s.runMailboxDrain(peer, 10*time.Millisecond)
+	}()
+	defer func() {
+		peer.cancel()
+		close(peer.done)
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+			t.Error("mailbox worker did not stop")
+		}
+	}()
+	peer.signalDrain()
+	select {
+	case frame := <-peer.outbound:
+		delivery, err := messaging.DecodeServerFrame(frame)
+		if err != nil || delivery.Delivery == nil || !bytes.Equal(delivery.Delivery.MessageID, envelope.MessageID) {
+			t.Fatalf("unexpected recovered delivery: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retained message was stranded after a temporary read failure")
 	}
 }

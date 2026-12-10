@@ -237,16 +237,28 @@ func (s *MessagingWebSocketServer) storeMailbox(envelope messaging.Envelope) err
 	return nil
 }
 
-func (s *MessagingWebSocketServer) runMailboxDrain(peer *messagingPeer) {
+func (s *MessagingWebSocketServer) runMailboxDrain(peer *messagingPeer, retryDelay time.Duration) {
 	for {
 		select {
 		case <-peer.done:
 			return
 		case <-peer.wakeDrain:
-			if err := s.drainMailboxOnce(peer); err != nil {
-				// Retained rows remain durable. Do not turn an internal storage
-				// failure into a presence/state oracle or an error-frame retry loop.
-				continue
+		}
+		for {
+			if peer.ctx.Err() != nil {
+				return
+			}
+			if err := s.drainMailboxOnce(peer); err == nil {
+				break
+			}
+			// Retry durable rows after a bounded delay, without emitting errors
+			// to the peer or spinning on accumulated wake signals.
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-peer.done:
+				timer.Stop()
+				return
+			case <-timer.C:
 			}
 		}
 	}

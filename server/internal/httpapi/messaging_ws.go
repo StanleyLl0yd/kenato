@@ -173,7 +173,7 @@ func (s *MessagingWebSocketServer) handle(w http.ResponseWriter, r *http.Request
 	}()
 	go func() {
 		defer peer.workers.Done()
-		s.runMailboxDrain(peer)
+		s.runMailboxDrain(peer, messagingPingInterval)
 	}()
 
 	authenticatedFrame, err := messaging.EncodeServerFrame(messaging.ServerFrame{
