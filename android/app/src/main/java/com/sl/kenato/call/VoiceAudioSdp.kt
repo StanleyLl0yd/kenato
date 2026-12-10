@@ -35,8 +35,14 @@ internal object VoiceAudioSdp {
         val formats = fields.drop(3)
         require(formats.size <= 32 && formats.distinct().size == formats.size &&
             formats.all { it.toIntOrNull() in 0..127 })
-        require(lines.any { line -> opus.matchEntire(line)?.groupValues?.get(1) in formats }) {
-            "Opus is required"
+        require(formats.all { it == it.toInt().toString() }) { "Noncanonical RTP payload type" }
+        val mappings = lines.filter { it.startsWith("a=rtpmap:", true) }
+        val opusFormats = mappings.map { line ->
+            requireNotNull(opus.matchEntire(line)) { "Only Opus RTP mappings are supported" }.groupValues[1]
+        }
+        require(opusFormats.size == formats.size && opusFormats.toSet() == formats.toSet() &&
+            lines.takeWhile { it != media.single() }.none { it.startsWith("a=rtpmap:", true) }) {
+            "Every audio payload requires exactly one media-level Opus mapping"
         }
         val fingerprints = lines.filter { it.startsWith("a=fingerprint:", ignoreCase = true) }
         require(fingerprints.size == 1 && fingerprint.matches(fingerprints.single())) {

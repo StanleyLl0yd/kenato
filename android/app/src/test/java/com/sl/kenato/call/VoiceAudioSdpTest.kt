@@ -37,6 +37,31 @@ class VoiceAudioSdpTest {
         } }
     }
 
+    @Test fun rejectAdditionalOrAmbiguousAudioPayloads() {
+        val mapping = "a=rtpmap:111 opus/48000/2"
+        val mixed = offer.replace("SAVPF 111", "SAVPF 111 0")
+        listOf(
+            mixed,
+            mixed.replace(mapping, mapping + "\r\na=rtpmap:0 PCMU/8000"),
+            offer.replace(mapping, mapping + "\r\na=rtpmap:111 PCMU/8000"),
+            offer.replace(mapping, mapping + "\r\n" + mapping),
+            offer.replace(mapping, mapping + "\r\na=rtpmap:112 opus/48000/2"),
+            offer.replace("SAVPF 111", "SAVPF 011"),
+            offer.replace("SAVPF 111", "SAVPF 011").replace(mapping, "a=rtpmap:011 opus/48000/2"),
+            offer.replace(mapping + "\r\n", "").replace("m=audio", mapping + "\r\nm=audio")
+        ).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                VoiceAudioSdp.validate(invalid, VoiceSignalKind.OFFER)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                VoiceAudioSdp.validate(invalid.replace("a=setup:actpass", "a=setup:active"), VoiceSignalKind.ANSWER)
+            }
+        }
+        val twoOpus = offer.replace("SAVPF 111", "SAVPF 111 112")
+            .replace(mapping, mapping + "\r\na=rtpmap:112 opus/48000/2")
+        assertEquals(twoOpus, VoiceAudioSdp.validate(twoOpus, VoiceSignalKind.OFFER))
+    }
+
     @Test fun hostOnlyAndCompleteGathering() {
         val incomplete = offer.lines().filterNot { it.startsWith("a=candidate:") }.joinToString("\r\n")
         assertEquals(incomplete, VoiceAudioSdp.validate(incomplete, VoiceSignalKind.OFFER, complete = false))
