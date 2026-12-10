@@ -13,6 +13,7 @@ on:
       - 'scripts/test_capture_m5_m160_link_evidence.py'
       - 'scripts/package_upstream_webrtc_notice.py'
       - 'scripts/test_package_upstream_webrtc_notice.py'
+      - 'scripts/prepare_upstream_kenato_probe.py'
       - 'scripts/adapt_upstream_webrtc_jni.py'
       - 'scripts/test_adapt_upstream_webrtc_jni.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
@@ -53,7 +54,7 @@ jobs:
           set -euo pipefail
           df -h
           docker image prune -af
-          sudo rm -rf -- /usr/local/.ghcup /usr/share/swift /usr/share/dotnet /usr/local/lib/android
+          sudo rm -rf -- /usr/local/.ghcup /usr/share/swift /usr/share/dotnet
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends binutils git locales lsb-release ninja-build \
             pkg-config python3 python3-setuptools rsync unzip xz-utils openjdk-11-jdk
@@ -62,6 +63,93 @@ jobs:
       - name: Compile pinned upstream Android SDK
         timeout-minutes: 310
         run: bash scripts/build_upstream_webrtc_android.sh
+
+      - name: Checkout exact existing Kenato integration candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 83d5ef5e690dc8eeb7296d1403e4c6cbc371e03e
+          path: upstream-integration-probe
+          persist-credentials: false
+
+      - name: Set up JDK 25 for compile-only application probe
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          verify-signature: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
+        with:
+          packages: platform-tools
+
+      - name: Compile isolated Kenato app against exact locally built SDK
+        timeout-minutes: 90
+        working-directory: upstream-integration-probe
+        run: |
+          set -euo pipefail
+          umask 077
+          e="$GITHUB_WORKSPACE/upstream-webrtc-evidence"
+          aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-local.aar"
+          test "$(git rev-parse HEAD)" = 83d5ef5e690dc8eeb7296d1403e4c6cbc371e03e
+          git diff --exit-code HEAD --
+          test -z "${KENATO_KEYSTORE_PATH:-}${KENATO_KEYSTORE_PASSWORD:-}${KENATO_KEY_ALIAS:-}${KENATO_KEY_PASSWORD:-}"
+          python3 scripts/verify_m5_media_boundary.py
+          echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+          python3 "$GITHUB_WORKSPACE/scripts/prepare_upstream_kenato_probe.py" \
+            "$aar" android/app/build.gradle.kts "$e/kenato-integration-probe.json"
+          test "$(git diff --name-only HEAD --)" = android/app/build.gradle.kts
+          git diff --binary HEAD -- android/app/build.gradle.kts > "$e/kenato-probe-pin-only.patch"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 \
+            "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
+          rustup toolchain install 1.86.0 --profile minimal
+          rustup target add --toolchain 1.96.0 \
+            aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo +1.86.0 install cargo-ndk --version 4.1.2 --locked --force
+          test "$(cargo ndk --version)" = "cargo-ndk 4.1.2"
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android_native.sh
+          ./gradlew --no-daemon --stacktrace "-PkenatoM160Aar=$aar" \
+            :android:app:assembleM160Voice :android:app:lintM160Voice \
+            2>&1 | tee "$e/kenato-probe-build.log"
+          apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          test -f "$apk"
+          "$aapt" dump badging "$apk" > "$e/kenato-probe-badging.txt"
+          grep -F "package: name='com.sl.kenato.m160voice'" "$e/kenato-probe-badging.txt"
+          "$aapt" dump permissions "$apk" > "$e/kenato-probe-permissions.txt"
+          grep -F android.permission.RECORD_AUDIO "$e/kenato-probe-permissions.txt"
+          if grep -F android.permission.FOREGROUND_SERVICE_MICROPHONE "$e/kenato-probe-permissions.txt"; then exit 1; fi
+          python3 - "$apk" "$aar" <<'PY'
+          import hashlib
+          import sys
+          import zipfile
+          with zipfile.ZipFile(sys.argv[1]) as candidate, zipfile.ZipFile(sys.argv[2]) as local:
+              names = [n for n in candidate.namelist() if n.startswith("lib/") and n.endswith(".so")]
+              prefix = "lib/arm64-v8a/"
+              expected = {prefix + n for n in ("libkenato_session_jni.so", "libandroidx.graphics.path.so", "libjingle_peerconnection_so.so")}
+              if len(names) != len(expected) or set(names) != expected:
+                  raise ValueError("Unexpected candidate native libraries")
+              native = local.read("jni/arm64-v8a/libjingle_peerconnection_so.so")
+              if hashlib.sha256(native).hexdigest() != "fb630b08fc2b445ea6cba098040054abc9a6fb851dc0ad2a4557eb591dc809b8":
+                  raise ValueError("Unexpected exact upstream ELF")
+              if candidate.read(prefix + "libjingle_peerconnection_so.so") != native:
+                  raise ValueError("Packaged ELF changed")
+              name = "assets/kenato/licenses/m160/NOTICE.txt"
+              if candidate.namelist().count(name) != 1 or candidate.read(name) != local.read("META-INF/NOTICE"):
+                  raise ValueError("Packaged NOTICE changed")
+          PY
+          python3 scripts/verify_native_notices.py \
+            android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt "$apk"
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/m160Voice/kenato/licenses/android/NOTICE.txt "$apk"
+          sha256sum "$apk" > "$e/kenato-probe-apk.sha256"
+          printf '%s\n' 'COMPILE_ONLY_PASS; no installation, native execution or release approval.' > "$e/kenato-probe-result.txt"
+
+      - name: Remove local unapproved packages
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/kenato-upstream-local"
+          rm -rf -- upstream-integration-probe/android/app/build/outputs
 
       - name: Retain static evidence only, even after failure
         if: always()

@@ -284,7 +284,13 @@ stage=notice_package
 # Candidate packaging for the existing Kenato notice path only. No redistribution.
 python3 "$KENATO/scripts/package_upstream_webrtc_notice.py" \
   "$ROOT/output/libwebrtc.aar" "$ROOT/output/LICENSE.md" \
-  "$ROOT/output/kenato-upstream-local.aar" "$E/derived-aar-inventory.json"
+  "$ROOT/output/kenato-upstream-local.aar" "$E/derived-aar-inventory.json" \
+  "$E/upstream-PATENTS.txt" "$E/packaging-patch-NOTICE" "$E/packaging-patch-LICENSE"
+# Keep the exact package only on this disposable runner for the following
+# compile-only application probe. The public artifact contains evidence only.
+stage=local_probe_handoff
+mkdir -m 700 "$RUNNER_TEMP/kenato-upstream-local"
+cp "$ROOT/output/kenato-upstream-local.aar" "$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-local.aar"
 stage=complete
 printf '%s\n' 'BUILT_STATIC_CANDIDATE_ONLY; no native, license, CVE or release approval.' > "$E/result.txt"
 # The unapproved AAR stays on this ephemeral runner. Only evidence is uploaded.

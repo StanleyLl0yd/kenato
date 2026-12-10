@@ -49,29 +49,50 @@ def inventory(data):
         return {item.filename: describe(archive.read(item)) for item in entries}
 
 
-def package(aar, notice, output):
+def package(aar, notice, output, patents, patch_notice, patch_license):
     source = bounded(aar, AAR_LIMIT)
-    license_bytes = bounded(notice, NOTICE_LIMIT)
-    if not license_bytes.decode("utf-8", "strict").strip() or b"\x00" in license_bytes:
-        raise ValueError("Invalid generated license text")
+    texts = {
+        "generated_notice": bounded(notice, NOTICE_LIMIT),
+        "upstream_patents": bounded(patents, NOTICE_LIMIT),
+        "packaging_patch_notice": bounded(patch_notice, NOTICE_LIMIT),
+        "packaging_patch_license": bounded(patch_license, NOTICE_LIMIT),
+    }
+    for data in texts.values():
+        if not data.decode("utf-8", "strict").strip() or b"\x00" in data:
+            raise ValueError("Invalid license text")
+    combined = texts["generated_notice"]
+    for key in ("upstream_patents", "packaging_patch_notice", "packaging_patch_license"):
+        combined += b"\n\n=== " + key.encode("ascii") + b" ===\n" + texts[key]
+    if len(combined) > NOTICE_LIMIT:
+        raise ValueError("Oversized combined NOTICE")
     original = inventory(source)
-    if NOTICE in original:
-        raise ValueError("Refuse to replace an existing NOTICE")
-    buffer = io.BytesIO(source)
-    with zipfile.ZipFile(buffer, "a") as archive:
-        info = zipfile.ZipInfo(NOTICE, date_time=(1980, 1, 1, 0, 0, 0))
-        info.create_system = 3
-        info.external_attr = 0o100644 << 16
-        archive.writestr(info, license_bytes, compress_type=zipfile.ZIP_STORED)
+    # Exact member set observed in the admitted static-build scope. Do not
+    # silently discard or normalize unknown archive entries.
+    if set(original) != {"AndroidManifest.xml", "classes.jar", NATIVE}:
+        raise ValueError("Unexpected original AAR member set")
+    with zipfile.ZipFile(io.BytesIO(source)) as archive:
+        members = {name: archive.read(name) for name in original}
+    members[NOTICE] = combined
+    # Store fixed, sorted member bytes without platform-dependent compression
+    # or inherited timestamps/extra fields. Inner JAR and ELF are unchanged.
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", allowZip64=False) as archive:
+        for name in sorted(members):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = 0o100644 << 16
+            archive.writestr(info, members[name], compress_type=zipfile.ZIP_STORED)
     derived = buffer.getvalue()
-    if len(derived) > AAR_LIMIT or inventory(derived) != {**original, NOTICE: describe(license_bytes)}:
+    if len(derived) > AAR_LIMIT or inventory(derived) != {**original, NOTICE: describe(combined)}:
         raise ValueError("Derived archive changed original members")
     with output.open("xb") as stream:
         stream.write(derived)
     return {
         "scope": "LOCAL_DERIVED_AAR_NOT_APPROVED",
         "original_aar": describe(source), "derived_aar": describe(derived),
-        "generated_notice": describe(license_bytes), "original_members": original,
+        **{key: describe(data) for key, data in texts.items()},
+        "combined_notice": describe(combined), "original_members": original,
+        "packaging_format": "SORTED_STORED_FIXED_METADATA_V1",
         "native_and_java_members_unchanged": True,
         "license_approved": False, "cve_disposition_complete": False,
         "release_approved": False,
@@ -80,10 +101,11 @@ def package(aar, notice, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("aar", "notice", "output", "report"):
+    for name in ("aar", "notice", "output", "report", "patents", "patch_notice", "patch_license"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
-    result = package(args.aar, args.notice, args.output)
+    result = package(args.aar, args.notice, args.output, args.patents,
+                     args.patch_notice, args.patch_license)
     with args.report.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2, sort_keys=True)
         stream.write("\n")
