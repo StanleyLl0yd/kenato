@@ -88,7 +88,7 @@ def main():
     args.gradle.write_bytes(updated)
     report = {
         "scope": "DISPOSABLE_COMPILE_ONLY_NOT_ADMISSION",
-        "source_commit": "83d5ef5e690dc8eeb7296d1403e4c6cbc371e03e",
+        "source_commit": "506bc77ddab48c86c7e8d9f940aadbfd6fe7f156",
         "aar": {"bytes": size, "sha256": digest},
         "notice": {"bytes": notice_size, "sha256": notice_sha},
         "gradle_before_sha256": sha(original), "gradle_after_sha256": sha(updated),

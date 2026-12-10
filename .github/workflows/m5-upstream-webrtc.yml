@@ -68,7 +68,7 @@ jobs:
       - name: Checkout exact existing Kenato integration candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 83d5ef5e690dc8eeb7296d1403e4c6cbc371e03e
+          ref: 506bc77ddab48c86c7e8d9f940aadbfd6fe7f156
           path: upstream-integration-probe
           persist-credentials: false
 
@@ -92,7 +92,7 @@ jobs:
           umask 077
           e="$GITHUB_WORKSPACE/upstream-webrtc-evidence"
           aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-local.aar"
-          test "$(git rev-parse HEAD)" = 83d5ef5e690dc8eeb7296d1403e4c6cbc371e03e
+          test "$(git rev-parse HEAD)" = 506bc77ddab48c86c7e8d9f940aadbfd6fe7f156
           git diff --exit-code HEAD --
           test -z "${KENATO_KEYSTORE_PATH:-}${KENATO_KEYSTORE_PASSWORD:-}${KENATO_KEY_ALIAS:-}${KENATO_KEY_PASSWORD:-}"
           python3 scripts/verify_m5_media_boundary.py
