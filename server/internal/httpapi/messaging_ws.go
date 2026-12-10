@@ -20,6 +20,7 @@ const (
 	messagingWebSocketPath           = "/v1/messaging/ws"
 	maxAuthenticatedConnections      = 128
 	maxUnauthenticatedHandshakes     = 32
+	maxMessagingHandlers             = maxAuthenticatedConnections + maxUnauthenticatedHandshakes
 	messagingOutboundQueueDepth      = 4
 	maxPendingDirectDeliveries       = 256
 	maxConcurrentMessagingSendOps    = 128
@@ -351,7 +352,8 @@ func (s *MessagingWebSocketServer) enqueueError(peer *messagingPeer, code messag
 func (s *MessagingWebSocketServer) beginHandler() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	// Include retiring connections that no longer occupy the peer registry.
+	if s.closed || s.handlers >= maxMessagingHandlers {
 		return false
 	}
 	s.handlers++
