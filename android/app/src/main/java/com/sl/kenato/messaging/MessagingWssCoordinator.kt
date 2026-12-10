@@ -200,6 +200,9 @@ internal class MessagingWssCoordinator(
     private var authenticationTimeout: MessagingScheduledTask? = null
     private var sendAcceptanceTimeout: MessagingScheduledTask? = null
     private var ackRetryTask: MessagingScheduledTask? = null
+    private var reconnectTicket: Any? = null
+    private var sendAcceptanceTicket: Any? = null
+    private var ackRetryTicket: Any? = null
     private var reconnectAttempts = 0
     private var durableRetryAttempts = 0
     private var ackRetryAttempts = 0
@@ -692,8 +695,12 @@ internal class MessagingWssCoordinator(
 
     private fun ensureSendAcceptanceTimeout(socket: MessagingSocket) {
         if (sendAcceptanceTimeout != null || sentThisConnection.isEmpty()) return
+        val ticket = Any()
+        sendAcceptanceTicket = ticket
         sendAcceptanceTimeout = scheduler.schedule(SEND_ACCEPTANCE_TIMEOUT_MILLIS) {
             synchronized(this) {
+                if (sendAcceptanceTicket !== ticket) return@synchronized
+                sendAcceptanceTicket = null
                 sendAcceptanceTimeout = null
                 if (
                     running &&
@@ -708,8 +715,10 @@ internal class MessagingWssCoordinator(
     }
 
     private fun cancelSendAcceptanceTimeout() {
-        sendAcceptanceTimeout?.cancel()
+        val task = sendAcceptanceTimeout
+        sendAcceptanceTicket = null
         sendAcceptanceTimeout = null
+        task?.cancel()
     }
 
     private fun scheduleAckRetry(socket: MessagingSocket, messageId: ByteArray) {
@@ -721,8 +730,12 @@ internal class MessagingWssCoordinator(
         }
         val delay = retryDelayMillis(ackRetryAttempts)
         ackRetryAttempts++
+        val ticket = Any()
+        ackRetryTicket = ticket
         ackRetryTask = scheduler.schedule(delay) {
             synchronized(this) {
+                if (ackRetryTicket !== ticket) return@synchronized
+                ackRetryTicket = null
                 ackRetryTask = null
                 if (!running || socket !== activeSocket || state != MessagingWssState.AUTHENTICATED) {
                     pendingAckRetryMessageIds.clear()
@@ -745,9 +758,11 @@ internal class MessagingWssCoordinator(
     }
 
     private fun cancelAckRetry() {
-        ackRetryTask?.cancel()
+        val task = ackRetryTask
+        ackRetryTicket = null
         ackRetryTask = null
         pendingAckRetryMessageIds.clear()
+        task?.cancel()
     }
 
     private fun hasDurableWorkInFlight(): Boolean =
@@ -808,7 +823,7 @@ internal class MessagingWssCoordinator(
 
     private fun scheduleReconnect() {
         if (!running) return
-        scheduledReconnect?.cancel()
+        cancelReconnect()
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             note(M45DiagnosticEvent.RECONNECT_EXHAUSTED)
             running = false
@@ -822,7 +837,7 @@ internal class MessagingWssCoordinator(
 
     private fun scheduleDurableReconnect() {
         if (!running) return
-        scheduledReconnect?.cancel()
+        cancelReconnect()
         if (durableRetryAttempts >= MAX_DURABLE_RETRY_ATTEMPTS) {
             note(M45DiagnosticEvent.RECONNECT_EXHAUSTED)
             running = false
@@ -840,11 +855,22 @@ internal class MessagingWssCoordinator(
         return min(exponential, MAX_RECONNECT_DELAY_MILLIS)
     }
 
+    private fun cancelReconnect() {
+        val task = scheduledReconnect
+        reconnectTicket = null
+        scheduledReconnect = null
+        task?.cancel()
+    }
+
     private fun scheduleReconnectAfter(delayMillis: Long) {
         note(M45DiagnosticEvent.RECONNECT_SCHEDULED)
         state = MessagingWssState.RETRY_WAIT
+        val ticket = Any()
+        reconnectTicket = ticket
         scheduledReconnect = scheduler.schedule(delayMillis) {
             synchronized(this) {
+                if (reconnectTicket !== ticket) return@synchronized
+                reconnectTicket = null
                 scheduledReconnect = null
                 if (running && activeSocket == null) connectNow()
             }
@@ -872,6 +898,9 @@ internal class MessagingWssCoordinator(
         val tasks = listOf(
             scheduledReconnect, authenticationTimeout, sendAcceptanceTimeout, ackRetryTask,
         )
+        reconnectTicket = null
+        sendAcceptanceTicket = null
+        ackRetryTicket = null
         scheduledReconnect = null
         authenticationTimeout = null
         sendAcceptanceTimeout = null

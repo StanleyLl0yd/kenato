@@ -545,6 +545,76 @@ class MessagingWssCoordinatorTest {
     }
 
     @Test
+    fun cancelledReconnectCannotConsumeNewReconnectSlot() {
+        val fixture = Fixture()
+        fixture.coordinator.start()
+        fixture.sockets.latest.fail()
+        fixture.coordinator.stop()
+        fixture.coordinator.start()
+        fixture.sockets.latest.fail()
+
+        fixture.scheduler.runCancelled(1_000L)
+
+        assertEquals(2, fixture.sockets.created.size)
+        assertEquals(MessagingWssState.RETRY_WAIT, fixture.coordinator.currentState())
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+        fixture.scheduler.runNext()
+        assertEquals(3, fixture.sockets.created.size)
+    }
+
+    @Test
+    fun cancelledSendTimeoutCannotRetireNewWorkOnSameSocket() {
+        val fixture = Fixture()
+        val first = outboundEnvelope(1)
+        val second = outboundEnvelope(2)
+        fun plan(envelope: MessagingEnvelope) = MessagingRecoveryPlan(
+            listOf(MessagingRecoveredSend(PEER.copyOf(), envelope.messageId.copyOf(),
+                MessagingWire.encodeEnvelope(envelope))), emptyList(),
+        )
+        fixture.recovery.plan = plan(first)
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(sendAccepted =
+            MessagingSendAccepted(first.recipientIdentityId, first.messageId)))
+        fixture.recovery.plan = plan(second)
+        fixture.coordinator.flushDurableWork()
+        val delay = fixture.scheduler.pendingDelays().single()
+
+        fixture.scheduler.runCancelled(delay)
+
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertFalse(socket.cancelled)
+        assertEquals(listOf(delay), fixture.scheduler.pendingDelays())
+        fixture.coordinator.flushDurableWork()
+        assertEquals(listOf(delay), fixture.scheduler.pendingDelays())
+        fixture.scheduler.runNext()
+        assertTrue(socket.cancelled)
+    }
+
+    @Test
+    fun cancelledAckRetryCannotClearNewConnectionCorrelation() {
+        val fixture = Fixture()
+        val ack = MessagingRecoveredAck(PEER.copyOf(), messageId(1))
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), listOf(ack))
+        val first = fixture.authenticate()
+        val retry = MessagingServerFrame(error = MessagingWireError(MESSAGING_ERROR_RETRY_LATER, ack.messageId))
+        first.serverFrame(retry)
+        first.fail()
+        fixture.scheduler.runNext()
+        val second = fixture.authenticateExisting()
+        second.serverFrame(retry)
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+
+        fixture.scheduler.runCancelled(1_000L)
+
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+        assertEquals(2, second.sent.size)
+        fixture.scheduler.runNext()
+        assertEquals(3, second.sent.size)
+        assertArrayEquals(ack.messageId, MessagingWire.decodeClientFrame(second.sent.last()).ack!!.messageId)
+    }
+
+    @Test
     fun successfulAuthenticationResetsReconnectBudget() {
         val fixture = Fixture()
         fixture.coordinator.start()
@@ -895,6 +965,12 @@ class MessagingWssCoordinatorTest {
             Task(delayMillis, task).also(tasks::add)
 
         fun pendingDelays(): List<Long> = tasks.filterNot { it.cancelled || it.executed }.map { it.delay }
+
+        fun runCancelled(delay: Long) {
+            val task = tasks.first { it.cancelled && !it.executed && it.delay == delay }
+            task.executed = true
+            task.block()
+        }
 
         fun runNext() {
             val task = tasks.firstOrNull { !it.cancelled && !it.executed } ?: return
