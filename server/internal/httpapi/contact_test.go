@@ -166,6 +166,32 @@ func TestCryptoGateBoundsConcurrencyAndWindow(t *testing.T) {
 	release()
 }
 
+func TestCryptoGateSamplesClockUnderAdmissionLock(t *testing.T) {
+	now := time.Unix(2_000_000_000, 0)
+	gate := newCryptoGate(func() time.Time { return now })
+	sampledWithoutLock := false
+	gate.clock = func() time.Time {
+		if gate.mu.TryLock() {
+			sampledWithoutLock = true
+			gate.mu.Unlock()
+		}
+		return now
+	}
+	gate.operations = maxCryptoOperations
+	if _, ok := gate.acquire(); ok {
+		t.Fatal("exhausted rate window admitted another operation")
+	}
+	now = now.Add(cryptoRateWindowDuration)
+	release, ok := gate.acquire()
+	if !ok {
+		t.Fatal("new rate window did not admit operation")
+	}
+	release()
+	if sampledWithoutLock {
+		t.Fatal("clock sampled outside serialized admission; a stale sample can reopen an exhausted window")
+	}
+}
+
 func minimalPublishRequest(t *testing.T) []byte {
 	t.Helper()
 	bundle := contact.PublicIdentityBundle{
