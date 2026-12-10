@@ -281,11 +281,13 @@ esac
 test "$link_rc" -eq 0
 test "$java_rc" -eq 0
 stage=notice_package
+python3 "$KENATO/scripts/upstream_webrtc_supplemental_notices.py" "$PWD" "$E/supplemental-notices"
 # Candidate packaging for the existing Kenato notice path only. No redistribution.
 python3 "$KENATO/scripts/package_upstream_webrtc_notice.py" \
   "$ROOT/output/libwebrtc.aar" "$ROOT/output/LICENSE.md" \
   "$ROOT/output/kenato-upstream-local.aar" "$E/derived-aar-inventory.json" \
-  "$E/upstream-PATENTS.txt" "$E/packaging-patch-NOTICE" "$E/packaging-patch-LICENSE"
+  "$E/upstream-PATENTS.txt" "$E/packaging-patch-NOTICE" "$E/packaging-patch-LICENSE" \
+  "$E/supplemental-notices"
 # Keep the exact package only on this disposable runner for the following
 # compile-only application probe. The public artifact contains evidence only.
 stage=local_probe_handoff

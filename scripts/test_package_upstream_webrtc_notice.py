@@ -6,6 +6,7 @@ from pathlib import Path
 import zipfile
 
 import package_upstream_webrtc_notice as pack
+import upstream_webrtc_supplemental_notices as supplements
 
 
 class NoticePackageTests(unittest.TestCase):
@@ -23,6 +24,7 @@ class NoticePackageTests(unittest.TestCase):
         self.patents.write_bytes(b"Exact patents grant\n")
         self.patch_notice.write_bytes(b"Exact attribution\n")
         self.patch_license.write_bytes(b"Exact patch license\n")
+        self.supplemental = {row[0]: (row[0] + " exact text\n").encode() for row in supplements.RECORDS}
         with zipfile.ZipFile(self.aar, "w") as archive:
             archive.writestr("AndroidManifest.xml", b"manifest")
             archive.writestr("classes.jar", b"java")
@@ -30,7 +32,7 @@ class NoticePackageTests(unittest.TestCase):
 
     def package(self, aar, output):
         return pack.package(aar, self.notice, output, self.patents,
-                            self.patch_notice, self.patch_license)
+                            self.patch_notice, self.patch_license, self.supplemental)
 
     def test_exact_members_and_deterministic_notice(self):
         original = self.aar.read_bytes()
@@ -44,6 +46,8 @@ class NoticePackageTests(unittest.TestCase):
             self.assertTrue(notice.startswith(self.notice.read_bytes()))
             for path in (self.patents, self.patch_notice, self.patch_license):
                 self.assertIn(path.read_bytes(), notice)
+            for data in self.supplemental.values():
+                self.assertIn(data, notice)
             self.assertEqual(archive.namelist(), sorted(archive.namelist()))
             self.assertEqual(archive.read(pack.NATIVE), b"native")
             self.assertEqual(archive.read("classes.jar"), b"java")
@@ -71,6 +75,22 @@ class NoticePackageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.package(self.aar, self.output)
         self.assertFalse(self.output.exists())
+
+    def test_incomplete_supplemental_inventory_rejected(self):
+        self.supplemental.pop("dav1d-COPYING")
+        with self.assertRaises(ValueError):
+            self.package(self.aar, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_exact_supplemental_text_rejects_modified_file(self):
+        import hashlib
+        path = self.output.with_name("supplement")
+        path.write_bytes(b"exact\n")
+        digest = hashlib.sha256(b"exact\n").hexdigest()
+        self.assertEqual(supplements.checked_text(path, digest), b"exact\n")
+        path.write_bytes(b"changed\n")
+        with self.assertRaises(ValueError):
+            supplements.checked_text(path, digest)
 
     def test_existing_notice_is_not_replaced(self):
         with zipfile.ZipFile(self.aar, "a") as archive:

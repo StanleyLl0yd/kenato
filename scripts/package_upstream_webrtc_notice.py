@@ -7,6 +7,8 @@ import json
 from pathlib import Path, PurePosixPath
 import zipfile
 
+import upstream_webrtc_supplemental_notices as supplements
+
 AAR_LIMIT = 64 * 1024 * 1024
 NOTICE_LIMIT = 1024 * 1024
 NATIVE = "jni/arm64-v8a/libjingle_peerconnection_so.so"
@@ -49,7 +51,7 @@ def inventory(data):
         return {item.filename: describe(archive.read(item)) for item in entries}
 
 
-def package(aar, notice, output, patents, patch_notice, patch_license):
+def package(aar, notice, output, patents, patch_notice, patch_license, supplemental_texts):
     source = bounded(aar, AAR_LIMIT)
     texts = {
         "generated_notice": bounded(notice, NOTICE_LIMIT),
@@ -63,6 +65,7 @@ def package(aar, notice, output, patents, patch_notice, patch_license):
     combined = texts["generated_notice"]
     for key in ("upstream_patents", "packaging_patch_notice", "packaging_patch_license"):
         combined += b"\n\n=== " + key.encode("ascii") + b" ===\n" + texts[key]
+    combined = supplements.append(combined, supplemental_texts)
     if len(combined) > NOTICE_LIMIT:
         raise ValueError("Oversized combined NOTICE")
     original = inventory(source)
@@ -91,6 +94,7 @@ def package(aar, notice, output, patents, patch_notice, patch_license):
         "scope": "LOCAL_DERIVED_AAR_NOT_APPROVED",
         "original_aar": describe(source), "derived_aar": describe(derived),
         **{key: describe(data) for key, data in texts.items()},
+        "supplemental_notices": {key: describe(data) for key, data in supplemental_texts.items()},
         "combined_notice": describe(combined), "original_members": original,
         "packaging_format": "SORTED_STORED_FIXED_METADATA_V1",
         "native_and_java_members_unchanged": True,
@@ -103,9 +107,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("aar", "notice", "output", "report", "patents", "patch_notice", "patch_license"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("supplemental_directory", type=Path)
     args = parser.parse_args()
     result = package(args.aar, args.notice, args.output, args.patents,
-                     args.patch_notice, args.patch_license)
+                     args.patch_notice, args.patch_license,
+                     supplements.load(args.supplemental_directory))
     with args.report.open("x", encoding="utf-8") as stream:
         json.dump(result, stream, indent=2, sort_keys=True)
         stream.write("\n")

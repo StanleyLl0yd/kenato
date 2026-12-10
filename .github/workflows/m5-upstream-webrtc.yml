@@ -14,6 +14,7 @@ on:
       - 'scripts/package_upstream_webrtc_notice.py'
       - 'scripts/test_package_upstream_webrtc_notice.py'
       - 'scripts/prepare_upstream_kenato_probe.py'
+      - 'scripts/upstream_webrtc_supplemental_notices.py'
       - 'scripts/adapt_upstream_webrtc_jni.py'
       - 'scripts/test_adapt_upstream_webrtc_jni.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
@@ -97,7 +98,7 @@ jobs:
           python3 scripts/verify_m5_media_boundary.py
           echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
           python3 "$GITHUB_WORKSPACE/scripts/prepare_upstream_kenato_probe.py" \
-            "$aar" android/app/build.gradle.kts "$e/kenato-integration-probe.json"
+            "$aar" android/app/build.gradle.kts "$e/kenato-integration-probe.json" "$e/supplemental-notices"
           test "$(git diff --name-only HEAD --)" = android/app/build.gradle.kts
           git diff --binary HEAD -- android/app/build.gradle.kts > "$e/kenato-probe-pin-only.patch"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 \
