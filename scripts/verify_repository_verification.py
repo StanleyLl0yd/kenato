@@ -145,23 +145,70 @@ for fragment in (
     "--no-build-cache",
     "--rerun-tasks",
     ":android:app:assembleDebug",
+    ":android:app:testDebugUnitTest",
 ):
     if fragment not in codeql:
         errors.append(f"codeql.yml: Java/Kotlin extraction is missing {fragment!r}")
+
+go_step = re.search(
+    r"(?m)^      - name: Build Go for CodeQL\n([\s\S]*?)(?=^      - name:|\Z)",
+    codeql,
+)
+for fragment in (
+    "if: matrix.language == 'go'",
+    "working-directory: server",
+    "go build ./...",
+    'go test -c -a -o "$test_bins/" ./...',
+):
+    if not go_step or fragment not in go_step.group(1):
+        errors.append(f"codeql.yml: Go extraction is missing {fragment!r}")
+
+# The manual Java/Kotlin extraction must compile candidate-only sources as well
+# as the default application. These markers are a tripwire, not proof of extraction.
+for source_set, fragments in (
+    ("m5StorageProbe", ("-PkenatoM5StorageProbe=true", ":android:app:assembleM5StorageProbe")),
+    ("m160Voice", (
+        "-PkenatoM160Aar=", ":android:app:assembleM160Voice",
+        "m160.8195.0.0/libwebrtc.aar", "14972622",
+        "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5",
+        "sha256sum -c -",
+    )),
+):
+    if (Path("android/app/src") / source_set).is_dir():
+        for fragment in fragments:
+            if fragment not in codeql:
+                errors.append(f"codeql.yml: {source_set} extraction is missing {fragment!r}")
 
 jni_bridge = read("native/session-jni/src/lib.rs")
 if jni_bridge:
     if "impl Drop for SecretBytes" not in jni_bridge or "self.0.zeroize();" not in jni_bridge:
         errors.append("session-jni: SecretBytes must zeroize its native backing buffer on drop")
-    if jni_bridge.count("let plaintext = SecretBytes::new(plaintext);") < 2:
-        errors.append("session-jni: inbound/decrypted engine plaintext must enter zeroizing RAII storage before response encoding")
+    native_engine = read("native/session-engine/src/lib.rs")
+    if native_engine.count("pub plaintext: Zeroizing<Vec<u8>>,") != 2:
+        errors.append("session-engine: both plaintext results must retain zeroizing ownership")
+    for fragment in (
+        "let plaintext = Zeroizing::new(result.plaintext);",
+        "let plaintext = Zeroizing::new(",
+        "pickle_key: Zeroizing<[u8; PICKLE_KEY_BYTES]>",
+    ):
+        if fragment not in native_engine:
+            errors.append(f"session-engine: missing native ownership contract {fragment!r}")
+    for fragment in (
+        "Result<SecretBytes, BridgeError>",
+        "let mut copied = Zeroizing::new(vec![0_i8; length]);",
+        "env.get_byte_array_region(value, 0, &mut copied[..])?",
+        "let key = read_secret_bytes(env, value, PICKLE_KEY_BYTES, false)?;",
+        "*self = next;",
+    ):
+        if fragment not in jni_bridge:
+            errors.append(f"session-jni: missing native ownership contract {fragment!r}")
     for java_array in ("initial_plaintext", "plaintext"):
         pattern = (
-            rf"SecretBytes::new\(read_bytes\(\s*env,\s*&{java_array},\s*"
-            rf"MAX_PLAINTEXT_BYTES,\s*true,?\s*\)\?\)"
+            rf"read_secret_bytes\(\s*env,\s*&{java_array},\s*"
+            rf"MAX_PLAINTEXT_BYTES,\s*true,?\s*\)\?"
         )
         if not re.search(pattern, jni_bridge):
-            errors.append(f"session-jni: Java {java_array} copies must be zeroized after native use")
+            errors.append(f"session-jni: Java {java_array} copies must retain zeroizing ownership")
 
 state_store = read("android/app/src/main/java/com/sl/kenato/session/SessionStateStore.kt")
 if state_store:

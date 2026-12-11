@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 ROOTS = (Path(".github/workflows"), Path(".github/actions"))
-ACTION_REF = re.compile(r"^\s*uses:\s*([^\s#]+)")
+ACTION_REF = re.compile(r"^(?P<indent> *)(?P<sequence>- +)?uses:\s*(?P<target>[^\s#]+)")
 IMAGE = re.compile(r"^\s*image:\s*([^\s#]+)")
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
@@ -46,7 +46,7 @@ for root in ROOTS:
         for number, line in enumerate(lines, start=1):
             action = ACTION_REF.match(line)
             if action:
-                target = action.group(1)
+                target = action.group("target")
                 if target.startswith("./"):
                     continue
                 if target.startswith("docker://"):
@@ -66,8 +66,8 @@ for root in ROOTS:
                     )
 
                 if name == "actions/checkout":
-                    uses_indent = len(line) - len(line.lstrip())
-                    step_indent = max(0, uses_indent - 2)
+                    uses_indent = len(action.group("indent"))
+                    step_indent = uses_indent if action.group("sequence") else max(0, uses_indent - 2)
                     block = []
                     for following in lines[number:]:
                         stripped = following.lstrip()
@@ -76,7 +76,7 @@ for root in ROOTS:
                             break
                         block.append(following)
                     if not any(
-                        re.search(r"\bpersist-credentials:\s*false\b", item)
+                        re.fullmatch(r"\s*persist-credentials:\s*false\s*(?:#.*)?", item)
                         for item in block
                     ):
                         errors.append(

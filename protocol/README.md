@@ -4,7 +4,7 @@ The Kenato wire protocol is platform-independent and versioned independently of 
 
 ## Current state
 
-M0 established the outer server-routable envelope. M1 established device-local identity. M2 completed public identity publication and invite/contact establishment. M3 completed authenticated asynchronous E2EE session bootstrap under the existing `kenato.v1` package. M4 Minimal Messaging is complete across protocol/auth (#50), bounded mailbox persistence (#51), authenticated WSS/direct routing (#52), Android messaging/history (#53), and final repository-wide end-to-end/security verification (#54). Final audit PR #60 and its resulting exact `main` revision passed the required verification matrix. #59/M4.5 completed signed v0.0.4 physical acceptance on 2026-10-08. M5/#84 Voice Core is active; #85 provides a client-only call-state reducer. #86 signaling and #88 media remain unimplemented. No new backend components are authorized.
+M0 established the outer server-routable envelope. M1 established device-local identity. M2 completed public identity publication and invite/contact establishment. M3 completed authenticated asynchronous E2EE session bootstrap under the existing `kenato.v1` package. M4 Minimal Messaging is complete across protocol/auth (#50), bounded mailbox persistence (#51), authenticated WSS/direct routing (#52), Android messaging/history (#53), and final repository-wide end-to-end/security verification (#54). Final audit PR #60 and its resulting exact `main` revision passed the required verification matrix. #59/M4.5 completed signed v0.0.4 physical acceptance on 2026-10-08. M5/#84 Voice Core is active. Draft #217 integrates client-only call control, typed encrypted signaling and the isolated M160 foreground audio candidate; it is not an approved wire contract, released feature, or proof of a physical call. No new backend components are authorized.
 
 The current schemas live under `protocol/kenato/v1/`:
 
@@ -17,7 +17,7 @@ The current schemas live under `protocol/kenato/v1/`:
 M4 does not change the E2EE trust root. The existing long-lived Kenato P-256 identity authenticates connection ownership, while ordinary user text remains inside M3 authenticated ciphertext. The server may see only bounded routing metadata and opaque ciphertext.
 
 
-- `voice signaling` (M5/#86, proposed): see [ADR 0012](../docs/adr/0012-m5-encrypted-voice-signaling.md). No signaling schema, transport integration, media or app capability negotiation has been implemented yet.
+- `voice signaling` (M5/#86, proposed): see [ADR 0012](../docs/adr/0012-m5-encrypted-voice-signaling.md) and the [draft integration](../docs/development/M5_M160_VOICE_INTEGRATION.md). The candidate keeps the outer M4 Envelope at version 1 and separates encrypted application version 2 from version-1 text. It requires explicitly verified, single-use voice capability consent, typed durable handoff and replay/effect admission before media. The live path exchanges complete host-only audio SDP over the existing WSS/M3 channel; it does not dispatch separate trickle ICE candidate effects. No TURN, external STUN, new server, video, or background calls. Independent review, exact native/legal verification and physical acceptance remain open.
 
 ## M2 invite URI
 
@@ -296,6 +296,6 @@ Implementations additionally bound concurrency, operation deadlines, retained ro
 - M4 WSS authentication proves possession of that same P-256 identity; an identity id by itself is never a credential.
 - Outer M4 routing context must match the authenticated inner plaintext after M3 decrypt before local delivery or ACK.
 - ACK is sent only after the client has a crash-safe durable delivery handoff/history commit.
-- M4 stops before calling/WebRTC behavior; M5 must not be pulled into messaging transport work.
+- The M4 server transport stays opaque to M5 signaling; default M4 text behavior must remain compatible.
 
 Deterministic M2 framing vectors live in `docs/security/M2_TEST_VECTORS.md`. M3 framing vectors live in `docs/security/M3_TEST_VECTORS.md`. M4 authentication framing vectors live in `docs/security/M4_TEST_VECTORS.md`.

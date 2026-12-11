@@ -35,6 +35,7 @@ EXPECTED_ANDROID_ABIS = {"armeabi-v7a", "arm64-v8a", "x86_64"}
 EXPECTED_JNI_EXPORTS = {
     "Java_com_sl_kenato_session_NativeSessionBridge_createAccount",
     "Java_com_sl_kenato_session_NativeSessionBridge_inspectAccount",
+    "Java_com_sl_kenato_session_NativeSessionBridge_inspectSession",
     "Java_com_sl_kenato_session_NativeSessionBridge_markAccountKeysPublished",
     "Java_com_sl_kenato_session_NativeSessionBridge_generateAccountOneTimeKeys",
     "Java_com_sl_kenato_session_NativeSessionBridge_createOutboundSession",

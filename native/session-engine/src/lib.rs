@@ -12,7 +12,7 @@ use vodozemac::{
     Curve25519PublicKey,
     olm::{Account, AccountPickle, OlmMessage, Session, SessionConfig, SessionPickle},
 };
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// Initial unpublished Olm one-time keys generated for a fresh M3 account.
 pub const INITIAL_ONE_TIME_KEYS: usize = 32;
@@ -107,7 +107,7 @@ pub struct AccountPublicState {
 /// storage.
 pub struct EncryptedSnapshot {
     ciphertext: String,
-    pickle_key: [u8; PICKLE_KEY_BYTES],
+    pickle_key: Zeroizing<[u8; PICKLE_KEY_BYTES]>,
 }
 
 impl EncryptedSnapshot {
@@ -122,10 +122,8 @@ impl EncryptedSnapshot {
     }
 
     /// Consume the snapshot for transfer across the persistence/JNI boundary.
-    pub fn into_parts(mut self) -> (String, [u8; PICKLE_KEY_BYTES]) {
-        let ciphertext = std::mem::take(&mut self.ciphertext);
-        let pickle_key = std::mem::take(&mut self.pickle_key);
-        (ciphertext, pickle_key)
+    pub fn into_parts(self) -> (String, Zeroizing<[u8; PICKLE_KEY_BYTES]>) {
+        (self.ciphertext, self.pickle_key)
     }
 }
 
@@ -136,12 +134,6 @@ impl fmt::Debug for EncryptedSnapshot {
             .field("ciphertext_len", &self.ciphertext.len())
             .field("pickle_key", &"[redacted]")
             .finish()
-    }
-}
-
-impl Drop for EncryptedSnapshot {
-    fn drop(&mut self) {
-        self.pickle_key.zeroize();
     }
 }
 
@@ -175,7 +167,6 @@ pub struct OutboundSessionResult {
 }
 
 /// Result of responder-side inbound session creation.
-#[derive(Debug)]
 pub struct InboundSessionResult {
     /// Advanced account snapshot after the matching one-time key was consumed.
     pub account: EncryptedSnapshot,
@@ -183,8 +174,22 @@ pub struct InboundSessionResult {
     pub session: EncryptedSnapshot,
     /// Stable vodozemac session id for consistency checks.
     pub session_id: String,
+    /// Public one-time key actually selected by the authenticated pre-key message.
+    pub consumed_one_time_key: [u8; 32],
     /// Authenticated plaintext from the initial pre-key frame.
-    pub plaintext: Vec<u8>,
+    pub plaintext: Zeroizing<Vec<u8>>,
+}
+
+impl fmt::Debug for InboundSessionResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InboundSessionResult")
+            .field("account", &self.account)
+            .field("session", &self.session)
+            .field("session_id", &self.session_id)
+            .field("plaintext", &"[redacted]")
+            .finish()
+    }
 }
 
 /// Result of one outbound session encryption mutation.
@@ -197,12 +202,21 @@ pub struct EncryptResult {
 }
 
 /// Result of one inbound session decryption mutation.
-#[derive(Debug)]
 pub struct DecryptResult {
     /// Advanced session snapshot that must be durably committed before releasing plaintext.
     pub session: EncryptedSnapshot,
     /// Authenticated plaintext produced by the successful mutation.
-    pub plaintext: Vec<u8>,
+    pub plaintext: Zeroizing<Vec<u8>>,
+}
+
+impl fmt::Debug for DecryptResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DecryptResult")
+            .field("session", &self.session)
+            .field("plaintext", &"[redacted]")
+            .finish()
+    }
 }
 
 /// Create a fresh vodozemac account with Kenato's fixed initial one-time-key pool.
@@ -333,7 +347,8 @@ pub fn create_inbound_session(
         .create_inbound_session(SessionConfig::version_1(), expected_peer, &pre_key_message)
         .map_err(|_| EngineError::SessionEstablishmentFailed)?;
 
-    if result.plaintext.len() > MAX_PLAINTEXT_BYTES {
+    let plaintext = Zeroizing::new(result.plaintext);
+    if plaintext.len() > MAX_PLAINTEXT_BYTES {
         return Err(EngineError::InvalidInput(
             "decrypted plaintext exceeds the M3 bound",
         ));
@@ -347,8 +362,14 @@ pub fn create_inbound_session(
         account,
         session,
         session_id,
-        plaintext: result.plaintext,
+        consumed_one_time_key: pre_key_message.one_time_key().to_bytes(),
+        plaintext,
     })
+}
+
+/// Authenticate and inspect an existing session without advancing its ratchet.
+pub fn inspect_session(ciphertext: &str, pickle_key: &[u8]) -> Result<String, EngineError> {
+    Ok(load_session(ciphertext, pickle_key)?.session_id())
 }
 
 /// Encrypt one bounded opaque application payload using an existing Olm session.
@@ -382,9 +403,11 @@ pub fn decrypt_session(
 ) -> Result<DecryptResult, EngineError> {
     let message = decode_message(message_type, olm_message)?;
     let mut session = load_session(session_ciphertext, session_pickle_key)?;
-    let plaintext = session
-        .decrypt(&message)
-        .map_err(|_| EngineError::DecryptionFailed)?;
+    let plaintext = Zeroizing::new(
+        session
+            .decrypt(&message)
+            .map_err(|_| EngineError::DecryptionFailed)?,
+    );
 
     if plaintext.len() > MAX_PLAINTEXT_BYTES {
         return Err(EngineError::InvalidInput(
@@ -469,12 +492,10 @@ fn load_account(ciphertext: &str, pickle_key: &[u8]) -> Result<Account, EngineEr
         MAX_ACCOUNT_SNAPSHOT_BYTES,
         "account snapshot is out of bounds",
     )?;
-    let mut key = copy_pickle_key(pickle_key)?;
-    let result = AccountPickle::from_encrypted(ciphertext, &key)
+    let key = copy_pickle_key(pickle_key)?;
+    AccountPickle::from_encrypted(ciphertext, &key)
         .map(Account::from_pickle)
-        .map_err(|_| EngineError::InvalidAccountState);
-    key.zeroize();
-    result
+        .map_err(|_| EngineError::InvalidAccountState)
 }
 
 fn load_session(ciphertext: &str, pickle_key: &[u8]) -> Result<Session, EngineError> {
@@ -483,19 +504,16 @@ fn load_session(ciphertext: &str, pickle_key: &[u8]) -> Result<Session, EngineEr
         MAX_SESSION_SNAPSHOT_BYTES,
         "session snapshot is out of bounds",
     )?;
-    let mut key = copy_pickle_key(pickle_key)?;
-    let result = SessionPickle::from_encrypted(ciphertext, &key)
+    let key = copy_pickle_key(pickle_key)?;
+    SessionPickle::from_encrypted(ciphertext, &key)
         .map(Session::from_pickle)
-        .map_err(|_| EngineError::InvalidSessionState);
-    key.zeroize();
-    result
+        .map_err(|_| EngineError::InvalidSessionState)
 }
 
 fn snapshot_account(account: &Account) -> Result<EncryptedSnapshot, EngineError> {
-    let mut pickle_key = random_pickle_key()?;
+    let pickle_key = random_pickle_key()?;
     let ciphertext = account.pickle().encrypt(&pickle_key);
     if ciphertext.is_empty() || ciphertext.len() > MAX_ACCOUNT_SNAPSHOT_BYTES {
-        pickle_key.zeroize();
         return Err(EngineError::InvalidAccountState);
     }
     Ok(EncryptedSnapshot {
@@ -505,10 +523,9 @@ fn snapshot_account(account: &Account) -> Result<EncryptedSnapshot, EngineError>
 }
 
 fn snapshot_session(session: &Session) -> Result<EncryptedSnapshot, EngineError> {
-    let mut pickle_key = random_pickle_key()?;
+    let pickle_key = random_pickle_key()?;
     let ciphertext = session.pickle().encrypt(&pickle_key);
     if ciphertext.is_empty() || ciphertext.len() > MAX_SESSION_SNAPSHOT_BYTES {
-        pickle_key.zeroize();
         return Err(EngineError::InvalidSessionState);
     }
     Ok(EncryptedSnapshot {
@@ -529,21 +546,21 @@ fn check_snapshot(
     }
 }
 
-fn copy_pickle_key(pickle_key: &[u8]) -> Result<[u8; PICKLE_KEY_BYTES], EngineError> {
+fn copy_pickle_key(pickle_key: &[u8]) -> Result<Zeroizing<[u8; PICKLE_KEY_BYTES]>, EngineError> {
     if pickle_key.len() != PICKLE_KEY_BYTES {
         return Err(EngineError::InvalidInput(
             "pickle key must be exactly 32 bytes",
         ));
     }
-    let mut key = [0u8; PICKLE_KEY_BYTES];
+    let mut key = Zeroizing::new([0u8; PICKLE_KEY_BYTES]);
     key.copy_from_slice(pickle_key);
     Ok(key)
 }
 
-fn random_pickle_key() -> Result<[u8; PICKLE_KEY_BYTES], EngineError> {
-    let mut key = [0u8; PICKLE_KEY_BYTES];
+fn random_pickle_key() -> Result<Zeroizing<[u8; PICKLE_KEY_BYTES]>, EngineError> {
+    let mut key = Zeroizing::new([0u8; PICKLE_KEY_BYTES]);
     let mut rng = OsRng;
-    rng.try_fill_bytes(&mut key)
+    rng.try_fill_bytes(&mut key[..])
         .map_err(|_| EngineError::RandomnessUnavailable)?;
     Ok(key)
 }
@@ -642,8 +659,23 @@ mod tests {
             outbound.initial_message.message_type,
             &outbound.initial_message.ciphertext,
         )?;
-        assert_eq!(inbound.plaintext, b"kenato-control");
+        assert_eq!(inbound.plaintext.as_slice(), b"kenato-control");
+        assert_eq!(inbound.consumed_one_time_key, bob_otk);
+        assert!(format!("{inbound:?}").contains("plaintext: \"[redacted]\""));
         assert_eq!(outbound.session_id, inbound.session_id);
+        assert_eq!(
+            inspect_session(outbound.session.ciphertext(), outbound.session.pickle_key())?,
+            outbound.session_id
+        );
+        assert_eq!(
+            inspect_session(inbound.session.ciphertext(), inbound.session.pickle_key())?,
+            inbound.session_id
+        );
+        let wrong_key = [0u8; PICKLE_KEY_BYTES];
+        assert!(matches!(
+            inspect_session(outbound.session.ciphertext(), &wrong_key),
+            Err(EngineError::InvalidSessionState)
+        ));
 
         let reply = encrypt_session(
             inbound.session.ciphertext(),
@@ -658,7 +690,8 @@ mod tests {
             reply.message.message_type,
             &reply.message.ciphertext,
         )?;
-        assert_eq!(received.plaintext, b"reply");
+        assert_eq!(received.plaintext.as_slice(), b"reply");
+        assert!(format!("{received:?}").contains("plaintext: \"[redacted]\""));
 
         let replay = decrypt_session(
             received.session.ciphertext(),
@@ -708,7 +741,7 @@ mod tests {
             second.message.message_type,
             &second.message.ciphertext,
         )?;
-        assert_eq!(second_first.plaintext, b"two");
+        assert_eq!(second_first.plaintext.as_slice(), b"two");
 
         let first_second = decrypt_session(
             second_first.session.ciphertext(),
@@ -716,7 +749,7 @@ mod tests {
             first.message.message_type,
             &first.message.ciphertext,
         )?;
-        assert_eq!(first_second.plaintext, b"one");
+        assert_eq!(first_second.plaintext.as_slice(), b"one");
         Ok(())
     }
 

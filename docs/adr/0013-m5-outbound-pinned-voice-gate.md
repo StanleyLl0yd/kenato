@@ -2,6 +2,8 @@
 
 Status: proposed (isolated M5 #97 foundation; no production opt-in)
 
+**Current scope note (2026-12-07):** The implementation-stage statements below are historical. The isolated #217 candidate integrates the foreground runtime under the shared storage/process owner; see `docs/development/M5_M160_VOICE_INTEGRATION.md`. Independent review, signed-package activation, native/legal and physical acceptance gates remain open. No production authorization or change to the original security constraints is implied.
+
 Before any future encrypted outbound v2 signaling is staged, the caller must
 independently confirm that its local M2 directory contains the selected peer's
 **pinned P-256 identity key**, that the M3 established Olm session has the

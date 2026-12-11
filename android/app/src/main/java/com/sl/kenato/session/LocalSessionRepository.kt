@@ -144,33 +144,35 @@ internal class LocalSessionRepository(
         } finally {
             account.pickleKey.zeroize()
         }
-        if (mutation.publicState.unpublishedOneTimeKeys.size != needed) {
-            mutation.snapshot.pickleKey.zeroize()
-            throw SessionStateException("Native M3 replenishment returned an unexpected key count")
-        }
-        val fresh = mutation.publicState.unpublishedOneTimeKeys.mapIndexed { index, key ->
-            TrackedSessionOneTimeKey(
-                state.account.nextOneTimeKeyId + index.toLong(),
-                key.copyOf(),
+        try {
+            if (mutation.publicState.unpublishedOneTimeKeys.size != needed) {
+                throw SessionStateException("Native M3 replenishment returned an unexpected key count")
+            }
+            val fresh = mutation.publicState.unpublishedOneTimeKeys.mapIndexed { index, key ->
+                TrackedSessionOneTimeKey(
+                    state.account.nextOneTimeKeyId + index.toLong(),
+                    key.copyOf(),
+                )
+            }
+            val allKeys = state.account.oneTimeKeys + fresh
+            if (mutation.publicState.storedOneTimeKeyCount != allKeys.size) {
+                throw SessionStateException("Native M3 retained key count does not match replenished bookkeeping")
+            }
+            val wrapped = wrapAccountSnapshot(
+                state.ownerIdentityId,
+                state.account.accountGeneration,
+                mutation.snapshot,
             )
-        }
-        val allKeys = state.account.oneTimeKeys + fresh
-        if (mutation.publicState.storedOneTimeKeyCount != allKeys.size) {
+            val updated = state.account.copy(
+                nextOneTimeKeyId = state.account.nextOneTimeKeyId + needed.toLong(),
+                oneTimeKeys = allKeys,
+                snapshot = wrapped,
+            )
+            persist(state.copy(account = updated))
+            return updated.copyForCaller()
+        } finally {
             mutation.snapshot.pickleKey.zeroize()
-            throw SessionStateException("Native M3 retained key count does not match replenished bookkeeping")
         }
-        val wrapped = wrapAccountSnapshot(
-            state.ownerIdentityId,
-            state.account.accountGeneration,
-            mutation.snapshot,
-        )
-        val updated = state.account.copy(
-            nextOneTimeKeyId = state.account.nextOneTimeKeyId + needed.toLong(),
-            oneTimeKeys = allKeys,
-            snapshot = wrapped,
-        )
-        persist(state.copy(account = updated))
-        return updated.copyForCaller()
     }
 
     @Synchronized
@@ -345,43 +347,49 @@ internal class LocalSessionRepository(
         } finally {
             account.pickleKey.zeroize()
         }
-        if (!result.plaintext.contentEquals(expectedInitialPlaintext)) {
+        try {
+            if (!result.consumedOneTimeKey.contentEquals(consumed.publicKey)) {
+                throw SessionStateException("Authenticated M3 pre-key message used a different local one-time key")
+            }
+            if (!result.plaintext.contentEquals(expectedInitialPlaintext)) {
+                throw SessionStateException("Authenticated M3 session-init control plaintext does not match the expected context")
+            }
+
+            val wrappedAccount = wrapAccountSnapshot(
+                state.ownerIdentityId,
+                state.account.accountGeneration,
+                result.accountSnapshot,
+            )
+            val wrappedSession = wrapSessionSnapshot(
+                ownerIdentityId = state.ownerIdentityId,
+                localAccountGeneration = state.account.accountGeneration,
+                localContactId = localContactId,
+                peerIdentityId = peerIdentityId,
+                peerAccountGeneration = peerAccountGeneration,
+                sessionId = result.sessionId,
+                snapshot = result.sessionSnapshot,
+            )
+            val updatedAccount = state.account.copy(
+                oneTimeKeys = state.account.oneTimeKeys.filterNot { it.id == consumed.id },
+                snapshot = wrappedAccount,
+            )
+            val persisted = PersistedSession(
+                localContactId = localContactId.copyOf(),
+                peerIdentityId = peerIdentityId.copyOf(),
+                peerAccountGeneration = peerAccountGeneration,
+                peerOlmEd25519IdentityKey = peerOlmEd25519IdentityKey.copyOf(),
+                peerOlmCurve25519IdentityKey = peerOlmCurve25519IdentityKey.copyOf(),
+                sessionId = result.sessionId,
+                initiator = false,
+                snapshot = wrappedSession,
+            )
+            persist(state.copy(account = updatedAccount, sessions = state.sessions + persisted))
+            return result.plaintext.copyOf()
+        } finally {
             result.accountSnapshot.pickleKey.zeroize()
             result.sessionSnapshot.pickleKey.zeroize()
             result.plaintext.zeroize()
-            throw SessionStateException("Authenticated M3 session-init control plaintext does not match the expected context")
         }
-
-        val wrappedAccount = wrapAccountSnapshot(
-            state.ownerIdentityId,
-            state.account.accountGeneration,
-            result.accountSnapshot,
-        )
-        val wrappedSession = wrapSessionSnapshot(
-            ownerIdentityId = state.ownerIdentityId,
-            localAccountGeneration = state.account.accountGeneration,
-            localContactId = localContactId,
-            peerIdentityId = peerIdentityId,
-            peerAccountGeneration = peerAccountGeneration,
-            sessionId = result.sessionId,
-            snapshot = result.sessionSnapshot,
-        )
-        val updatedAccount = state.account.copy(
-            oneTimeKeys = state.account.oneTimeKeys.filterNot { it.id == consumed.id },
-            snapshot = wrappedAccount,
-        )
-        val persisted = PersistedSession(
-            localContactId = localContactId.copyOf(),
-            peerIdentityId = peerIdentityId.copyOf(),
-            peerAccountGeneration = peerAccountGeneration,
-            peerOlmEd25519IdentityKey = peerOlmEd25519IdentityKey.copyOf(),
-            peerOlmCurve25519IdentityKey = peerOlmCurve25519IdentityKey.copyOf(),
-            sessionId = result.sessionId,
-            initiator = false,
-            snapshot = wrappedSession,
-        )
-        persist(state.copy(account = updatedAccount, sessions = state.sessions + persisted))
-        return result.plaintext.copyOf().also { result.plaintext.zeroize() }
     }
 
     @Synchronized
@@ -433,20 +441,25 @@ internal class LocalSessionRepository(
         } finally {
             native.pickleKey.zeroize()
         }
-        val wrapped = wrapSessionSnapshot(
-            ownerIdentityId = state.ownerIdentityId,
-            localAccountGeneration = state.account.accountGeneration,
-            localContactId = persisted.localContactId,
-            peerIdentityId = persisted.peerIdentityId,
-            peerAccountGeneration = persisted.peerAccountGeneration,
-            sessionId = persisted.sessionId,
-            snapshot = result.snapshot,
-        )
-        val sessions = state.sessions.toMutableList().also {
-            it[index] = persisted.copy(snapshot = wrapped)
+        try {
+            val wrapped = wrapSessionSnapshot(
+                ownerIdentityId = state.ownerIdentityId,
+                localAccountGeneration = state.account.accountGeneration,
+                localContactId = persisted.localContactId,
+                peerIdentityId = persisted.peerIdentityId,
+                peerAccountGeneration = persisted.peerAccountGeneration,
+                sessionId = persisted.sessionId,
+                snapshot = result.snapshot,
+            )
+            val sessions = state.sessions.toMutableList().also {
+                it[index] = persisted.copy(snapshot = wrapped)
+            }
+            persist(state.copy(sessions = sessions))
+            return result.plaintext.copyOf()
+        } finally {
+            result.snapshot.pickleKey.zeroize()
+            result.plaintext.zeroize()
         }
-        persist(state.copy(sessions = sessions))
-        return result.plaintext.copyOf().also { result.plaintext.zeroize() }
     }
 
     /**
@@ -541,31 +554,22 @@ internal class LocalSessionRepository(
             native.pickleKey.zeroize()
         }
 
-        val plaintextForBuilder = result.plaintext.copyOf()
-        val handoff = try {
-            buildHandoff(context.copyForCaller(), plaintextForBuilder).copyForCaller()
-        } catch (error: Throwable) {
-            result.snapshot.pickleKey.zeroize()
-            result.plaintext.zeroize()
-            throw error
-        } finally {
-            plaintextForBuilder.zeroize()
-        }
         try {
+            val plaintextForBuilder = result.plaintext.copyOf()
+            val handoff = try {
+                buildHandoff(context.copyForCaller(), plaintextForBuilder).copyForCaller()
+            } finally {
+                plaintextForBuilder.zeroize()
+            }
             requireHandoffContext(
                 handoff = handoff,
                 context = context,
                 direction = SessionStateCodec.HANDOFF_DIRECTION_INBOUND,
                 expectedPlaintext = result.plaintext,
             )
-        } catch (error: Throwable) {
-            result.snapshot.pickleKey.zeroize()
             result.plaintext.zeroize()
-            throw error
-        }
 
-        val wrapped = try {
-            wrapSessionSnapshot(
+            val wrapped = wrapSessionSnapshot(
                 ownerIdentityId = state.ownerIdentityId,
                 localAccountGeneration = state.account.accountGeneration,
                 localContactId = persisted.localContactId,
@@ -574,19 +578,20 @@ internal class LocalSessionRepository(
                 sessionId = persisted.sessionId,
                 snapshot = result.snapshot,
             )
+            val sessions = state.sessions.toMutableList().also {
+                it[index] = persisted.copy(snapshot = wrapped)
+            }
+            persist(
+                state.copy(
+                    sessions = sessions,
+                    messageHandoffs = state.messageHandoffs + handoff.copyForState(),
+                ),
+            )
+            return handoff.copyForCaller()
         } finally {
+            result.snapshot.pickleKey.zeroize()
             result.plaintext.zeroize()
         }
-        val sessions = state.sessions.toMutableList().also {
-            it[index] = persisted.copy(snapshot = wrapped)
-        }
-        persist(
-            state.copy(
-                sessions = sessions,
-                messageHandoffs = state.messageHandoffs + handoff.copyForState(),
-            ),
-        )
-        return handoff.copyForCaller()
     }
 
     @Synchronized
@@ -635,28 +640,32 @@ internal class LocalSessionRepository(
         keyBackend.ensureWrappingKey()
         try {
             val mutation = engine.createAccount()
-            val keys = mutation.publicState.unpublishedOneTimeKeys.mapIndexed { index, key ->
-                TrackedSessionOneTimeKey(index.toLong() + FIRST_ONE_TIME_KEY_ID, key.copyOf())
+            try {
+                val keys = mutation.publicState.unpublishedOneTimeKeys.mapIndexed { index, key ->
+                    TrackedSessionOneTimeKey(index.toLong() + FIRST_ONE_TIME_KEY_ID, key.copyOf())
+                }
+                val nextId = FIRST_ONE_TIME_KEY_ID + keys.size.toLong()
+                val state = SessionState(
+                    ownerIdentityId = ownerIdentityId.copyOf(),
+                    account = SessionAccountState(
+                        accountGeneration = FIRST_ACCOUNT_GENERATION,
+                        publicationRevision = 0,
+                        nextOneTimeKeyId = nextId,
+                        olmEd25519IdentityKey = mutation.publicState.olmEd25519IdentityKey.copyOf(),
+                        olmCurve25519IdentityKey = mutation.publicState.olmCurve25519IdentityKey.copyOf(),
+                        oneTimeKeys = keys,
+                        snapshot = wrapAccountSnapshot(ownerIdentityId, FIRST_ACCOUNT_GENERATION, mutation.snapshot),
+                    ),
+                    sessions = emptyList(),
+                )
+                if (mutation.publicState.storedOneTimeKeyCount != keys.size) {
+                    throw SessionStateException("Fresh native account retained an unexpected one-time-key count")
+                }
+                persist(state)
+                return state
+            } finally {
+                mutation.snapshot.pickleKey.zeroize()
             }
-            val nextId = FIRST_ONE_TIME_KEY_ID + keys.size.toLong()
-            val state = SessionState(
-                ownerIdentityId = ownerIdentityId.copyOf(),
-                account = SessionAccountState(
-                    accountGeneration = FIRST_ACCOUNT_GENERATION,
-                    publicationRevision = 0,
-                    nextOneTimeKeyId = nextId,
-                    olmEd25519IdentityKey = mutation.publicState.olmEd25519IdentityKey.copyOf(),
-                    olmCurve25519IdentityKey = mutation.publicState.olmCurve25519IdentityKey.copyOf(),
-                    oneTimeKeys = keys,
-                    snapshot = wrapAccountSnapshot(ownerIdentityId, FIRST_ACCOUNT_GENERATION, mutation.snapshot),
-                ),
-                sessions = emptyList(),
-            )
-            if (mutation.publicState.storedOneTimeKeyCount != keys.size) {
-                throw SessionStateException("Fresh native account retained an unexpected one-time-key count")
-            }
-            persist(state)
-            return state
         } catch (error: Exception) {
             runCatching { keyBackend.deleteWrappingKey() }.onFailure(error::addSuppressed)
             throw error
@@ -993,12 +1002,16 @@ internal class LocalSessionRepository(
         fun create(context: Context): LocalSessionRepository {
             val applicationContext = context.applicationContext
             val storageDirectory = applicationContext.noBackupFilesDir.canonicalFile
+            if (applicationContext.packageName == "com.sl.kenato.m160voice") {
+                com.sl.kenato.processTransportGate(applicationContext).recordRuntimeIssued()
+            }
             return applicationOwners.getOrCreate(storageDirectory.path) {
-                LocalSessionRepository(
-                    engine = JniSessionEngine(),
-                    keyBackend = AndroidSessionPickleKeyBackend(),
-                    stateStore = AtomicFileSessionStateStore(applicationContext),
-                )
+                M5SessionStorage.forCandidate(applicationContext)?.repository()
+                    ?: LocalSessionRepository(
+                        engine = JniSessionEngine(),
+                        keyBackend = AndroidSessionPickleKeyBackend(),
+                        stateStore = AtomicFileSessionStateStore(applicationContext),
+                    )
             }
         }
     }

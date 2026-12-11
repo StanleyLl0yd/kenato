@@ -1,5 +1,7 @@
 package com.sl.kenato
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -43,7 +45,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.sl.kenato.call.VoiceCapabilityQrPhotoKind
+import com.sl.kenato.call.VoiceCallEventKind
+import com.sl.kenato.call.VoiceCallPhase
+import com.sl.kenato.session.M5SessionSetupStatus
 import com.sl.kenato.ui.theme.KenatoTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -110,6 +116,8 @@ private fun KenatoApp(
 ) {
     val state = controller.state
     val context = LocalContext.current
+    var confirmStorageUpgrade by remember { mutableStateOf<M5SessionSetupStatus?>(null) }
+    var confirmIdentityRecovery by remember(state.voiceUiEpoch, state.sessionSetupStatus) { mutableStateOf(false) }
     var originInput by rememberSaveable { mutableStateOf(state.serviceOrigin) }
     // Invitations and unsent E2EE drafts must not enter Android SavedState plaintext.
     var inviteInput by remember { mutableStateOf("") }
@@ -117,7 +125,11 @@ private fun KenatoApp(
     var visibleInviteQr by remember { mutableStateOf<String?>(null) }
     // A draft belongs to exactly one pinned peer, never a different selected contact.
     var messageInput by remember(state.selectedPeerIdentityId) { mutableStateOf("") }
-    var selectedScreen by rememberSaveable { mutableStateOf("Chats") }
+    var requestedScreen by rememberSaveable { mutableStateOf("Chats") }
+    val storageSetupRequired = M5VoiceUiSnapshotGuard.requiresStorageSetup(
+        context.packageName == "com.sl.kenato.m160voice", state,
+    )
+    val selectedScreen = if (storageSetupRequired) "Setup" else requestedScreen
     // Navigation only: never persist a peer-specific screen or plaintext draft in SavedState.
     var openConversationPeer by remember { mutableStateOf<String?>(null) }
     val screenScroll = rememberScrollState()
@@ -136,22 +148,43 @@ private fun KenatoApp(
     ) { uri ->
         val request = requestedVoicePhoto
         requestedVoicePhoto = null
-        if (uri != null && request != null) {
+        if (uri != null && request != null &&
+            !M5VoiceUiSnapshotGuard.requiresStorageSetup(
+                context.packageName == "com.sl.kenato.m160voice", controller.state,
+            ) && requestedScreen == "Contacts"
+        ) {
             selectedVoicePhoto = VoicePhotoSelection(uri, request)
         }
     }
 
     // System Back returns to the inbox before leaving the app.
-    BackHandler(enabled = selectedScreen != "Chats" || openConversationPeer != null) {
-        if (selectedScreen != "Chats") selectedScreen = "Chats"
+    BackHandler(enabled = !storageSetupRequired && (selectedScreen != "Chats" || openConversationPeer != null)) {
+        if (selectedScreen != "Chats") requestedScreen = "Chats"
         openConversationPeer = null
     }
 
-    LaunchedEffect(externalInvite) {
-        if (externalInvite != null) {
+    LaunchedEffect(storageSetupRequired) {
+        if (storageSetupRequired) {
+            requestedScreen = "Setup"
+            openConversationPeer = null
+            inviteInput = ""
+            visibleInviteQr = null
+            messageInput = ""
+            voiceChallengeInput = ""
+            voiceProofInput = ""
+            requestedVoicePhoto = null
+            selectedVoicePhoto = null
+            voiceRevokeConfirmation = null
+            voicePhotoError = null
+            invitePhotoError = null
+        }
+    }
+
+    LaunchedEffect(externalInvite, storageSetupRequired) {
+        if (externalInvite != null && !storageSetupRequired) {
             // Deliberately do NOT redeem a link automatically: the user must tap Join securely.
             inviteInput = externalInvite
-            selectedScreen = "Contacts"
+            requestedScreen = "Contacts"
             openConversationPeer = null
             onExternalInviteConsumed()
         }
@@ -184,53 +217,60 @@ private fun KenatoApp(
         voicePhotoError = null
     }
 
+    fun mayApplyPhotoSelection(selection: VoicePhotoSelection): Boolean {
+        val current = controller.state
+        if (!M5VoiceUiSnapshotGuard.mayApplyPhotoResult(
+                context.packageName == "com.sl.kenato.m160voice", current,
+                requestedScreen == "Contacts", selectedVoicePhoto === selection,
+            )
+        ) return false
+        return selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE ||
+            M5VoiceUiSnapshotGuard.mayApplyImportedVoiceQr(
+                selection.request.peerId,
+                current.selectedPeerIdentityId,
+                selection.request.consentResetEpoch,
+                current.voiceConsentResetEpoch,
+                current.busy,
+            )
+    }
+
     LaunchedEffect(selectedVoicePhoto) {
         val selection = selectedVoicePhoto ?: return@LaunchedEffect
         try {
             val value = withContext(Dispatchers.IO) {
                 VoiceCapabilityQrPhotoReader.read(context, selection.uri, selection.request.kind)
             }
-            // Ignore stale picker results after a contact or navigation change.
-            val inviteTarget = selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE &&
-                selectedScreen == "Contacts"
-            val voiceTarget = selection.request.kind != VoiceCapabilityQrPhotoKind.INVITE &&
-                M5VoiceUiSnapshotGuard.mayApplyImportedVoiceQr(
-                    selection.request.peerId,
-                    controller.state.selectedPeerIdentityId,
-                    selection.request.consentResetEpoch,
-                    controller.state.voiceConsentResetEpoch,
-                    controller.state.busy,
-                )
-            if (inviteTarget || voiceTarget) {
+            // Read current navigation, storage and selection, not the pre-decode snapshot.
+            if (mayApplyPhotoSelection(selection)) {
                 when (selection.request.kind) {
                     VoiceCapabilityQrPhotoKind.INVITE -> {
                         inviteInput = value
                         invitePhotoError = null
                     }
-                    VoiceCapabilityQrPhotoKind.CHALLENGE -> voiceChallengeInput = value
-                    VoiceCapabilityQrPhotoKind.PROOF -> voiceProofInput = value
+                    VoiceCapabilityQrPhotoKind.CHALLENGE -> {
+                        voiceChallengeInput = value
+                        voicePhotoError = null
+                    }
+                    VoiceCapabilityQrPhotoKind.PROOF -> {
+                        voiceProofInput = value
+                        voicePhotoError = null
+                    }
                 }
-                if (voiceTarget) voicePhotoError = null
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             // Never echo malicious QR text or private content-provider URI into UI/logs.
-            if (selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE &&
-                selectedScreen == "Contacts"
-            ) {
-                invitePhotoError = "The image does not contain a valid Kenato invitation QR."
-            } else if (selection.request.kind != VoiceCapabilityQrPhotoKind.INVITE &&
-                M5VoiceUiSnapshotGuard.mayApplyImportedVoiceQr(
-                    selection.request.peerId,
-                    controller.state.selectedPeerIdentityId,
-                    selection.request.consentResetEpoch,
-                    controller.state.voiceConsentResetEpoch,
-                    controller.state.busy,
-                )
-            ) {
-                voicePhotoError = "The selected image has no readable matching Kenato voice QR."
+            if (mayApplyPhotoSelection(selection)) {
+                if (selection.request.kind == VoiceCapabilityQrPhotoKind.INVITE) {
+                    invitePhotoError = "The image does not contain a valid Kenato invitation QR."
+                } else {
+                    voicePhotoError = "The selected image has no readable matching Kenato voice QR."
+                }
             }
         } finally {
-            selectedVoicePhoto = null
+            // A cancelled older decode must not clear a newer selection.
+            if (selectedVoicePhoto === selection) selectedVoicePhoto = null
         }
     }
 
@@ -294,8 +334,9 @@ private fun KenatoApp(
                 listOf("Chats", "Contacts", "Setup").forEach { screen ->
                     FilterChip(
                         selected = selectedScreen == screen,
+                        enabled = !storageSetupRequired || screen == "Setup",
                         onClick = {
-                            selectedScreen = screen
+                            requestedScreen = screen
                             if (screen != "Chats") openConversationPeer = null
                         },
                         label = { Text(screen) },
@@ -304,12 +345,17 @@ private fun KenatoApp(
             }
 
             if (selectedScreen == "Setup") {
+            if (storageSetupRequired && state.storageUnavailable) {
+                AcceptanceSection(title = "Storage ownership unavailable") {
+                    Text("Secure storage is unavailable. Close other Kenato instances if necessary, then refresh or reopen the app. No local data is reset.")
+                }
+            }
             AcceptanceSection(title = "Connection settings") {
                 OutlinedTextField(
                     value = originInput,
                     onValueChange = { originInput = it },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !state.busy,
+                    enabled = !state.busy && !storageSetupRequired,
                     singleLine = true,
                     label = { Text("HTTPS service origin") },
                     supportingText = { Text("Example: https://kenato.example.com") },
@@ -320,7 +366,7 @@ private fun KenatoApp(
                 ) {
                     Button(
                         onClick = { controller.saveServiceOrigin(originInput) },
-                        enabled = !state.busy && originInput.isNotBlank(),
+                        enabled = !state.busy && !storageSetupRequired && originInput.isNotBlank(),
                     ) {
                         Text("Save")
                     }
@@ -341,6 +387,83 @@ private fun KenatoApp(
                 )
             }
 
+            if (state.sessionSetupStatus == M5SessionSetupStatus.UPGRADE_REQUIRED) {
+                AcceptanceSection(title = "Secure storage upgrade") {
+                    Text("Upgrade existing session storage before starting secure messaging. Your identity, contacts and history are retained. The change is one-way.")
+                    Button(
+                        onClick = { confirmStorageUpgrade = M5SessionSetupStatus.UPGRADE_REQUIRED },
+                        enabled = !state.busy,
+                    ) { Text("Upgrade storage") }
+                }
+            } else if (state.sessionSetupStatus == M5SessionSetupStatus.RETIREMENT_REQUIRED) {
+                AcceptanceSection(title = "Finish secure storage upgrade") {
+                    Text("An interrupted upgrade left an old storage file. Messaging and calls remain blocked. Kenato can try to verify the committed secure storage and remove only the retired file.")
+                    Button(
+                        onClick = { confirmStorageUpgrade = M5SessionSetupStatus.RETIREMENT_REQUIRED },
+                        enabled = !state.busy,
+                    ) { Text("Finish upgrade") }
+                }
+            } else if (state.sessionSetupStatus == M5SessionSetupStatus.RECOVERY_REQUIRED) {
+                AcceptanceSection(title = "Secure storage unavailable") {
+                    Text(if (state.recoveryRestartRequired) {
+                        "Recovery completed. Force-stop and reopen Kenato before setting up a new identity."
+                    } else {
+                        "Session storage is inconsistent. Messaging and calls are blocked. No keys or data will be reset automatically."
+                    })
+                }
+            }
+            if (context.packageName == "com.sl.kenato.m160voice" &&
+                !state.recoveryRestartRequired &&
+                state.sessionSetupStatus in setOf(M5SessionSetupStatus.RECOVERY_REQUIRED, M5SessionSetupStatus.RETIREMENT_REQUIRED)
+            ) {
+                AcceptanceSection(title = "Destructive local recovery") {
+                    Text("This is a last resort. It removes the local identity, contacts, conversations, call approvals and setup. If Kenato has opened a runtime, force-stop and reopen it before recovery.")
+                    Button(onClick = { confirmIdentityRecovery = true }, enabled = !state.busy) {
+                        Text("Recover by deleting local data")
+                    }
+                }
+                if (confirmIdentityRecovery) {
+                    AlertDialog(
+                        onDismissRequest = { confirmIdentityRecovery = false },
+                        title = { Text("Permanently delete local identity and data?") },
+                        text = { Text("Your contacts must pair with a new identity. All local messages, keys, call approvals and settings will be lost. This cannot be undone. Kenato will not create a replacement identity automatically.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                confirmIdentityRecovery = false
+                                controller.recoverLocalIdentity()
+                            }) { Text("Delete permanently") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmIdentityRecovery = false }) { Text("Cancel") }
+                        },
+                    )
+                }
+            }
+            val confirmedStatus = confirmStorageUpgrade
+            if (confirmedStatus != null && state.sessionSetupStatus == confirmedStatus) {
+                val finishRetirement = confirmedStatus == M5SessionSetupStatus.RETIREMENT_REQUIRED
+                AlertDialog(
+                    onDismissRequest = { confirmStorageUpgrade = null },
+                    title = { Text(if (finishRetirement) "Finish storage upgrade?" else "Upgrade secure storage?") },
+                    text = {
+                        Text(if (finishRetirement) {
+                            "Kenato will verify the committed state, identity and contacts before removing the retired file. No identity or keys will be reset. If verification fails, storage stays blocked."
+                        } else {
+                            "This one-way change preserves existing session keys and history. Keep Kenato open during the upgrade. If interrupted, explicit recovery may be required. Do not downgrade."
+                        })
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmStorageUpgrade = null
+                            controller.activateLegacySessionStorage(finishRetirement)
+                        }) { Text(if (finishRetirement) "Finish" else "Upgrade") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmStorageUpgrade = null }) { Text("Cancel") }
+                    },
+                )
+            }
+
             AcceptanceSection(title = "Your identity") {
                 Text(
                     "Set up your local identity and secure messaging in one step.",
@@ -355,10 +478,11 @@ private fun KenatoApp(
                 Button(
                     onClick = {
                         controller.prepareForAcceptance {
-                            selectedScreen = "Contacts"
+                            requestedScreen = "Contacts"
                         }
                     },
-                    enabled = !state.busy && state.serviceOrigin.isNotBlank(),
+                    enabled = !state.busy && !storageSetupRequired && state.serviceOrigin.isNotBlank() &&
+                        state.sessionSetupStatus == M5SessionSetupStatus.READY,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(if (state.identityId == null) "Set up secure messaging" else "Refresh secure setup")
@@ -426,7 +550,7 @@ private fun KenatoApp(
                 Text("Paste an invite or open an invitation link. Confirm the contact before joining; the first phone finishes pairing.")
                 if (state.serviceOrigin.isBlank()) {
                     Text("Set up your HTTPS service connection before joining.")
-                    TextButton(onClick = { selectedScreen = "Setup" }) {
+                    TextButton(onClick = { requestedScreen = "Setup" }) {
                         Text("Open connection setup")
                     }
                 }
@@ -495,11 +619,11 @@ private fun KenatoApp(
                                 onClick = {
                                     if (selected) {
                                         openConversationPeer = contact.peerIdentityId
-                                        selectedScreen = "Chats"
+                                        requestedScreen = "Chats"
                                     } else {
                                         controller.selectContact(contact.peerIdentityId) {
                                             openConversationPeer = contact.peerIdentityId
-                                            selectedScreen = "Chats"
+                                            requestedScreen = "Chats"
                                         }
                                     }
                                 },
@@ -523,7 +647,7 @@ private fun KenatoApp(
 
             // Voice-v2 approval is contact-specific, not part of first-run setup.
             if (state.selectedPeerIdentityId != null) {
-                AcceptanceSection(title = "Call approval for selected contact (calls not yet available)") {
+                AcceptanceSection(title = if (state.voiceCall == null) "Call approval for selected contact (calls not yet available)" else "Call approval for selected contact") {
                     Text(
                         "Approve calls only for the selected, independently verified pinned contact. " +
                             "QR/text records are not automatically transmitted and do not start a call.",
@@ -671,6 +795,10 @@ private fun KenatoApp(
 
             }
 
+            if (state.voiceCall != null) {
+                ForegroundVoiceControls(state, controller)
+            }
+
             if (selectedScreen == "Chats") {
                 val opened = openConversationPeer
                 if (opened != null && opened == state.selectedPeerIdentityId) {
@@ -694,13 +822,18 @@ private fun KenatoApp(
                                 }
                             }
                         },
-                        onAddContact = { selectedScreen = "Contacts" },
-                        onOpenSetup = { selectedScreen = "Setup" },
+                        onAddContact = { requestedScreen = "Contacts" },
+                        onOpenSetup = { requestedScreen = "Setup" },
                     )
                 }
             }
 
             if (selectedScreen == "Setup") {
+            NativeLegalNotices()
+            AndroidLegalNotices()
+            if (context.applicationContext is com.sl.kenato.call.ForegroundVoiceMediaProvider) {
+                M160LegalNotices()
+            }
             AcceptanceSection(title = "Diagnostics") {
                 Text(
                     text = "Stored only on this device: timestamps and predefined connection/error codes. " +
@@ -789,4 +922,49 @@ private fun shareDiagnostics(context: Context, value: String) {
         putExtra(Intent.EXTRA_TEXT, value)
     }
     context.startActivity(Intent.createChooser(share, "Share Kenato diagnostics"))
+}
+
+@Composable
+private fun ForegroundVoiceControls(state: M45AcceptanceUiState, controller: M45AcceptanceController) {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val call = state.voiceCall ?: return
+    AcceptanceSection(title = "Voice call") {
+        Text("Direct private audio. Some networks cannot connect without a relay.",
+            style = MaterialTheme.typography.bodySmall)
+        if (state.voiceFailed) Text("Call failed or ended locally. Check connection and approval.",
+            color = MaterialTheme.colorScheme.error)
+        Text(when (call.phase) {
+            VoiceCallPhase.IDLE -> "Ready"
+            VoiceCallPhase.OUTGOING_RINGING -> "Calling"
+            VoiceCallPhase.INCOMING_RINGING -> "Incoming call"
+            VoiceCallPhase.CONNECTING -> "Connecting"
+            VoiceCallPhase.ACTIVE -> "Connected"
+        })
+        val key = call.active
+        if (key == null) {
+            val peer = state.selectedPeerIdentityId
+            Button(enabled = !state.busy && peer != null && state.voiceCapabilityConfirmed &&
+                state.messagingState == com.sl.kenato.messaging.MessagingWssState.AUTHENTICATED,
+                onClick = {
+                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    } else if (peer != null) controller.dialVoice(peer)
+                }) { Text("Call selected contact") }
+        } else {
+            SelectionContainer { Text(key.peerIdentityId, style = MaterialTheme.typography.bodySmall) }
+            if (call.phase == VoiceCallPhase.INCOMING_RINGING) {
+                Button(enabled = !state.busy, onClick = {
+                    if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        permission.launch(Manifest.permission.RECORD_AUDIO)
+                    } else controller.actVoice(key, VoiceCallEventKind.LOCAL_ACCEPT)
+                }) { Text("Accept") }
+                TextButton(enabled = !state.busy,
+                    onClick = { controller.actVoice(key, VoiceCallEventKind.LOCAL_REJECT) }) { Text("Reject") }
+            } else {
+                Button(enabled = !state.busy,
+                    onClick = { controller.actVoice(key, VoiceCallEventKind.LOCAL_HANGUP) }) { Text("End call") }
+            }
+        }
+    }
 }

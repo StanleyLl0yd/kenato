@@ -24,6 +24,7 @@ internal class VoiceOutboundRecoveryException(message: String, cause: Throwable?
  */
 internal class VoiceOutboundHandoffRecovery(
     private val handoffs: MessagingSessionHandoffRepository,
+    private val mayDispatch: ((VoiceSignalPlaintext) -> Boolean)? = null,
 ) {
     @Synchronized
     fun recover(
@@ -36,6 +37,7 @@ internal class VoiceOutboundHandoffRecovery(
             peerIdentityId = handoff.peerIdentityId.copyOf(),
             messageId = handoff.messageId.copyOf(),
             encodedEnvelope = handoff.encodedEnvelope.copyOf(),
+            requiresLiveVoiceAdmission = mayDispatch != null,
         )
     }
 
@@ -47,8 +49,8 @@ internal class VoiceOutboundHandoffRecovery(
         nowEpochSeconds: Long,
     ): Boolean {
         val handoff = requirePending(ownerIdentityId, peerIdentityId, messageId)
-        val envelope = validate(ownerIdentityId, handoff, nowEpochSeconds)
-        if (envelope.expiresAtEpochSeconds > nowEpochSeconds) return false
+        val (envelope, signal) = validate(ownerIdentityId, handoff, nowEpochSeconds)
+        if (envelope.expiresAtEpochSeconds > nowEpochSeconds && mayDispatch?.invoke(signal) != false) return false
         completeRequired(ownerIdentityId, handoff)
         return true
     }
@@ -83,7 +85,7 @@ internal class VoiceOutboundHandoffRecovery(
         ownerIdentityId: ByteArray,
         handoff: SessionMessageHandoff,
         nowEpochSeconds: Long,
-    ): MessagingEnvelope {
+    ): Pair<MessagingEnvelope, VoiceSignalPlaintext> {
         if (ownerIdentityId.size != 32 || ownerIdentityId.all { it == 0.toByte() } ||
             nowEpochSeconds <= 0 ||
             handoff.direction != SessionStateCodec.HANDOFF_DIRECTION_OUTBOUND
@@ -102,13 +104,13 @@ internal class VoiceOutboundHandoffRecovery(
         ) {
             throw VoiceOutboundRecoveryException("M5 outbound handoff/envelope binding is invalid")
         }
-        try {
+        val signal = try {
             // When already expired, authenticate the original canonical record at the
             // last instant it could have been valid. Expiry itself is decided only by
             // the caller's actual clock, never by this historical validation snapshot.
             val validationTime = minOf(nowEpochSeconds, envelope.expiresAtEpochSeconds - 1L)
             MessagingProtocol.validateEnvelope(envelope, validationTime)
-            VoiceSignalingWire.decode(
+            val decoded = VoiceSignalingWire.decode(
                 handoff.encodedPlaintext,
                 VoiceSignalEnvelopeBinding(
                     envelope.senderIdentityId, envelope.recipientIdentityId,
@@ -123,10 +125,11 @@ internal class VoiceOutboundHandoffRecovery(
             ) {
                 throw VoiceOutboundRecoveryException("M5 outbound session ciphertext is not canonical")
             }
+            decoded
         } catch (error: Exception) {
             throw VoiceOutboundRecoveryException("M5 outbound ciphertext/semantic binding is invalid", error)
         }
-        return envelope
+        return envelope to signal
     }
 
     private fun completeRequired(ownerIdentityId: ByteArray, handoff: SessionMessageHandoff) {

@@ -7,6 +7,8 @@ import android.net.Uri
 import com.sl.kenato.call.VoiceCapabilityQrException
 import com.sl.kenato.call.VoiceCapabilityQrPhotoDecoder
 import com.sl.kenato.call.VoiceCapabilityQrPhotoKind
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 
 /**
  * User-selected image only. Never opens a camera, requests storage permissions,
@@ -20,30 +22,13 @@ internal object VoiceCapabilityQrPhotoReader {
         if (uri.scheme != "content") {
             throw VoiceCapabilityQrException("Only user-selected image content is supported")
         }
-        val resolver = context.contentResolver
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val boundsStream = resolver.openInputStream(uri)
+        val encoded = context.contentResolver.openInputStream(uri)?.use { readQrImageSnapshot(it) }
             ?: throw VoiceCapabilityQrException("Unable to read the selected image")
-        // A bounds-only BitmapFactory decode intentionally returns null.
-        boundsStream.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth !in 64..MAX_IMAGE_SIDE ||
-            bounds.outHeight !in 64..MAX_IMAGE_SIDE
-        ) {
-            throw VoiceCapabilityQrException("Selected image dimensions are not supported")
+        val bitmap = try {
+            decodeBoundedBitmap(encoded)
+        } finally {
+            encoded.fill(0)
         }
-        var sample = 1
-        while (bounds.outWidth / sample > TARGET_SIDE ||
-            bounds.outHeight / sample > TARGET_SIDE
-        ) {
-            sample *= 2
-        }
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val bitmap = resolver.openInputStream(uri)?.use {
-            BitmapFactory.decodeStream(it, null, options)
-        } ?: throw VoiceCapabilityQrException("Unable to decode the selected image")
 
         try {
             val width = bitmap.width
@@ -57,5 +42,51 @@ internal object VoiceCapabilityQrPhotoReader {
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun decodeBoundedBitmap(encoded: ByteArray): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(encoded, 0, encoded.size, bounds)
+        if (bounds.outWidth !in 64..MAX_IMAGE_SIDE ||
+            bounds.outHeight !in 64..MAX_IMAGE_SIDE
+        ) {
+            throw VoiceCapabilityQrException("Selected image dimensions are not supported")
+        }
+        var sample = 1
+        while ((bounds.outWidth + sample - 1) / sample > TARGET_SIDE ||
+            (bounds.outHeight + sample - 1) / sample > TARGET_SIDE
+        ) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(encoded, 0, encoded.size, options)
+            ?: throw VoiceCapabilityQrException("Unable to decode the selected image")
+    }
+}
+
+private const val MAX_QR_IMAGE_BYTES = 16 * 1024 * 1024
+
+// Both BitmapFactory passes must inspect the same bounded content-provider bytes.
+internal fun readQrImageSnapshot(input: InputStream, maximumBytes: Int = MAX_QR_IMAGE_BYTES): ByteArray {
+    require(maximumBytes in 1..MAX_QR_IMAGE_BYTES)
+    val output = ByteArrayOutputStream(minOf(maximumBytes, 8192))
+    val buffer = ByteArray(8192)
+    try {
+        while (true) {
+            val remaining = maximumBytes - output.size()
+            val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+            if (count < 0) break
+            if (count == 0 || count > remaining) {
+                throw VoiceCapabilityQrException("Selected image data is too large or invalid")
+            }
+            output.write(buffer, 0, count)
+        }
+        if (output.size() == 0) throw VoiceCapabilityQrException("Selected image is empty")
+        return output.toByteArray()
+    } finally {
+        buffer.fill(0)
     }
 }

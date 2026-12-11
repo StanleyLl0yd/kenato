@@ -20,6 +20,8 @@ jobs:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: "true"
     permissions:
       contents: read
       security-events: write
@@ -91,6 +93,7 @@ jobs:
           test "$(cargo ndk --version)" = "cargo-ndk 4.1.2"
 
       - name: Initialize CodeQL
+        id: codeql-init
         uses: github/codeql-action/init@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
         with:
           languages: ${{ matrix.language }}
@@ -99,17 +102,46 @@ jobs:
       - name: Build Go for CodeQL
         if: matrix.language == 'go'
         working-directory: server
-        run: go build ./...
+        run: |
+          set -euo pipefail
+          go build ./...
+          test_bins="$(mktemp -d "$RUNNER_TEMP/kenato-codeql-go.XXXXXX")"
+          trap 'rm -rf "$test_bins"' EXIT
+          go test -c -a -o "$test_bins/" ./...
 
       - name: Build Android for CodeQL
         if: matrix.language == 'java-kotlin'
         run: |
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" bash scripts/build_android_native.sh
-          ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks :android:app:assembleDebug
+          ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks :android:app:assembleDebug :android:app:testDebugUnitTest
+
+      - name: Extract isolated M5 Android variants for CodeQL
+        if: matrix.language == 'java-kotlin'
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks \
+            -PkenatoM5StorageProbe=true :android:app:assembleM5StorageProbe
+          aar="$RUNNER_TEMP/kenato-codeql-m160.aar"
+          trap 'rm -f "$aar"' EXIT
+          curl --fail --show-error --silent --location --retry 2 --max-time 180 \
+            https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m160.8195.0.0/libwebrtc.aar \
+            --output "$aar"
+          test "$(wc -c < "$aar")" -eq 14972622
+          echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
+          ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks \
+            "-PkenatoM160Aar=$aar" :android:app:assembleM160Voice
 
       - name: Guard Java17 classfiles before CodeQL analysis
         if: matrix.language == 'java-kotlin'
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61
 
       - name: Analyze
+        id: codeql-analyze
         uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
+
+      - name: Report tracked-file CodeQL extraction evidence
+        env:
+          CODEQL_MATRIX_LANGUAGE: ${{ matrix.language }}
+          CODEQL_CLI: ${{ steps.codeql-init.outputs.codeql-path }}
+          CODEQL_DATABASES: ${{ steps.codeql-analyze.outputs.db-locations }}
+        run: python3 scripts/report_codeql_extraction.py

@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -45,18 +46,35 @@ def scan_elf(payload: bytes, abi: str, *, runner=subprocess.run) -> dict:
         binary = Path(root) / "candidate.so"
         binary.write_bytes(payload)
         try:
-            process = runner(["readelf", "-W", "-h", "-l", "-d", "-s", str(binary)],
-                             capture_output=True, check=False, timeout=25)
+            process = runner(["readelf", "-W", "-h", "-l", "-d", "--dyn-syms", str(binary)],
+                             capture_output=True, check=False, timeout=25,
+                             env={**os.environ, "LC_ALL": "C"})
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise NativeProbeError("readelf failed to execute safely") from exc
     if process.returncode != 0 or not isinstance(process.stdout, bytes) or len(process.stdout) > 2 * 1024 * 1024:
         raise NativeProbeError("Invalid or oversized readelf output")
     text = process.stdout.decode("utf-8", errors="replace")
-    names = set(re.findall(r"\b(Java_org_webrtc_[A-Za-z0-9_]+)\b", text))
+    # Count only defined, visible dynamic function symbols, not imports,
+    # local/hidden symbols, objects or non-default symbol versions.
+    exports = set(re.findall(
+        r"^[ \t]*\d+:[ \t]+[0-9a-fA-F]+[ \t]+\d+[ \t]+FUNC[ \t]+"
+        r"(?:GLOBAL|WEAK)[ \t]+(?:DEFAULT|PROTECTED)[ \t]+[1-9]\d*[ \t]+"
+        r"(JNI_OnLoad|Java_org_webrtc_[A-Za-z0-9_]+)(?:@@[^\s]+)?[ \t]*$",
+        text, re.MULTILINE))
+    names = {name for name in exports if name.startswith("Java_org_webrtc_")}
     needed = sorted(set(re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]\s]{1,128})\]", text)))
     soname = sorted(set(re.findall(r"\(SONAME\)\s+Library soname: \[([^\]\s]{1,128})\]", text)))
     stack = re.findall(r"^\s*GNU_STACK\s+[^\n]+$", text, re.MULTILINE)
     relro = re.findall(r"^\s*GNU_RELRO\s+[^\n]+$", text, re.MULTILINE)
+    stack_executable = None
+    if len(stack) == 1:
+        fields = stack[0].split()
+        flags = "".join(fields[6:-1])
+        if (len(fields) >= 8 and
+                all(re.fullmatch(r"0x[0-9a-fA-F]+", field) for field in fields[1:6]) and
+                re.fullmatch(r"(?:0x[0-9a-fA-F]+|0)", fields[-1]) and
+                re.fullmatch(r"[RWE]+", flags)):
+            stack_executable = "E" in flags
     return {
         "sha256": hashlib.sha256(payload).hexdigest(),
         "bytes": len(payload),
@@ -64,8 +82,8 @@ def scan_elf(payload: bytes, abi: str, *, runner=subprocess.run) -> dict:
         "soname": soname,
         "gnu_relro": len(relro) == 1,
         "bind_now": bool(re.search(r"\(FLAGS(?:_1)?\)\s+[^\n]*\b(?:BIND_NOW|NOW)\b", text)),
-        "gnu_stack_executable": bool(re.search(r"\bRWE\b", stack[0])) if len(stack) == 1 else None,
-        "jni_onload_exported": bool(re.search(r"\bJNI_OnLoad\b", text)),
+        "gnu_stack_executable": stack_executable,
+        "jni_onload_exported": "JNI_OnLoad" in exports,
         "jni_export_count": len(names),
         "jni_peer_connection_exports": sum(name.startswith("Java_org_webrtc_PeerConnection_") for name in names),
         "jni_data_channel_exports": sum(name.startswith("Java_org_webrtc_DataChannel_") for name in names),
