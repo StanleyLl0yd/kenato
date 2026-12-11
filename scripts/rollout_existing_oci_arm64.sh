@@ -14,8 +14,7 @@ if [[ $# -ne 3 || "$1" != "--apply" || ! "$3" =~ ^[0-9a-f]{40}$ ]]; then
   usage >&2
   exit 2
 fi
-# Only the independently verified Go 1.27.4 payload is eligible.
-# The retired Go 1.27.3 source and ELF are intentionally not accepted.
+# Historical payload is retained for audit only until a patched artifact is reviewed.
 
 artifact_dir="$2"
 expected_source="$3"
@@ -26,6 +25,11 @@ pinned_binary=231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4
 pinned_notices=83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d
 [[ "$expected_source" == "$pinned_source" ]] || {
   echo 'Unreviewed backend source revision' >&2; exit 1;
+}
+pinned_go=1.27.4
+required_go=1.27.5
+[[ "$pinned_go" == "$required_go" ]] || {
+  echo 'Backend rollout blocked: patched artifact review required' >&2; exit 1;
 }
 if (( EUID != 0 )); then
   echo 'ERROR: run as root on the authorized EXISTING OCI host.' >&2
