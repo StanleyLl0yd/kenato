@@ -100,19 +100,19 @@ internal class MessagingWebSocketCallbacks(
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
         if (bytes.size == 0 || bytes.size > MESSAGING_MAX_WIRE_FRAME_BYTES) {
-            rejectFrame()
+            rejectFrame(MessagingWssException("M4 WebSocket binary frame size is invalid"))
             return
         }
         listener.onBinaryMessage(socket, bytes.toByteArray())
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
-        rejectFrame()
+        rejectFrame(MessagingWssException("M4 WebSocket text frames are forbidden"))
     }
 
-    private fun rejectFrame() {
+    private fun rejectFrame(error: MessagingWssException) {
         try {
-            listener.onFailure(socket, MessagingWssException("M4 WebSocket frame is invalid"))
+            listener.onFailure(socket, error)
         } finally {
             socket.cancel()
         }

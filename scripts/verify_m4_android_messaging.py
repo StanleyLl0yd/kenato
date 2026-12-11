@@ -177,6 +177,9 @@ for fragment in (
     "client.newWebSocket(",
     "MessagingWssException(\"M4 WebSocket text frames are forbidden\")",
     "value.size > MESSAGING_MAX_WIRE_FRAME_BYTES",
+    "bytes.size > MESSAGING_MAX_WIRE_FRAME_BYTES",
+    "override fun onClosing(webSocket: WebSocket, code: Int, reason: String)",
+    'MessagingWssException("M4 WebSocket binary frame size is invalid")',
 ):
     require(socket_path, socket, fragment)
 for fragment in (
@@ -227,6 +230,9 @@ for fragment in (
     "ackRetryAttempts >= MAX_ACK_RETRY_ATTEMPTS",
     "M4 RETRY_LATER message id is ambiguous across durable work",
     "M4 RETRY_LATER does not match in-flight durable work",
+    "if (reconnectTicket !== ticket) return@synchronized",
+    "if (sendAcceptanceTicket !== ticket) return@synchronized",
+    "if (ackRetryTicket !== ticket) return@synchronized",
 ):
     require(wss_path, wss, fragment)
 
@@ -370,6 +376,9 @@ required_tests = {
         "liveVoiceAckRejectsWrongExpiryMetadata",
         "lateDuplicateVoiceReceiveNeverResendsExpiredAck",
         "slowLegacyM4TextAckKeepsExistingSemantics",
+        "cancelledReconnectCannotConsumeNewReconnectSlot",
+        "cancelledSendTimeoutCannotRetireNewWorkOnSameSocket",
+        "cancelledAckRetryCannotClearNewConnectionCorrelation",
     ),
     "android/app/src/test/java/com/sl/kenato/messaging/MessagingTypedInboundDeliveryTest.kt": (
         "authenticatedVoiceAckCarriesExpiryButTextAndLegacyDoNot",
@@ -402,6 +411,9 @@ required_tests = {
     ),
     "android/app/src/test/java/com/sl/kenato/messaging/MessagingWssSocketPolicyTest.kt": (
         "factoryOwnedClientDoesNotFollowRedirectsOrInstallInterceptors",
+        "remoteCloseImmediatelyNotifiesAndCancelsWithoutEchoingReason",
+        "invalidBinaryAndTextRejectBeforeDispatch",
+        "validBinaryStillReachesOriginalSocketListener",
     ),
     "android/app/src/test/java/com/sl/kenato/messaging/MessagingConversationServiceTest.kt": (
         "class MessagingConversationServiceTest",
