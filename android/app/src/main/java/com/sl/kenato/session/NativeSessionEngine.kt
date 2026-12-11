@@ -37,6 +37,7 @@ internal data class NativeInboundSessionResult(
     val sessionSnapshot: NativeSessionSnapshot,
     val sessionId: String,
     val plaintext: ByteArray,
+    val consumedOneTimeKey: ByteArray,
 )
 
 internal data class NativeEncryptResult(
@@ -374,6 +375,7 @@ internal object NativeSessionCodec {
             sessionSnapshot = readSnapshot(MAX_SESSION_SNAPSHOT_BYTES),
             sessionId = readUtf8(MAX_SESSION_ID_BYTES),
             plaintext = readSized(MAX_PLAINTEXT_BYTES, allowEmpty = true, sensitive = true),
+            consumedOneTimeKey = readConsumedOneTimeKey(),
         )
     }
 
@@ -437,6 +439,13 @@ internal object NativeSessionCodec {
                 ciphertext = readSized(maximumCiphertextBytes, allowEmpty = false),
                 pickleKey = readSensitiveBytes(PICKLE_KEY_BYTES),
             )
+
+        fun readConsumedOneTimeKey(): ByteArray = ByteArray(OLM_PUBLIC_KEY_BYTES).also {
+            input.readFully(it)
+            if (it.all { value -> value == 0.toByte() }) {
+                throw NativeSessionException("Native consumed one-time key is invalid")
+            }
+        }
 
         fun readPublicAccount(): NativeAccountPublicState {
             val ed25519 = ByteArray(OLM_PUBLIC_KEY_BYTES).also(input::readFully)

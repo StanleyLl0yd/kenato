@@ -162,6 +162,32 @@ class NativeSessionEngineTest {
     }
 
     @Test
+    fun inboundResponseRequiresExactConsumedOneTimeKey() {
+        val prefix = message {
+            u32(1)
+            sized("account-pickle".toByteArray())
+            bytes(0x21, 32)
+            sized("session-pickle".toByteArray())
+            bytes(0x22, 32)
+            sized("session-id".toByteArray())
+            sized("control".toByteArray())
+        }
+        val key = bytes(0x31, 32)
+        val encoded = prefix + key
+        val decoded = NativeSessionCodec.decodeInbound(encoded)
+        assertArrayEquals(key, decoded.consumedOneTimeKey)
+        assertArrayEquals(ByteArray(encoded.size), encoded)
+
+        for (invalid in listOf(prefix.copyOf(), prefix + ByteArray(31), prefix + ByteArray(32),
+            prefix + key + byteArrayOf(0))) {
+            assertThrows(NativeSessionException::class.java) {
+                NativeSessionCodec.decodeInbound(invalid)
+            }
+            assertArrayEquals(ByteArray(invalid.size), invalid)
+        }
+    }
+
+    @Test
     fun decryptResponseAllowsEmptyAuthenticatedPlaintext() {
         val encoded = message {
             u32(1)

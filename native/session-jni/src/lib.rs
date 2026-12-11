@@ -293,6 +293,7 @@ fn encode_inbound(result: InboundSessionResult) -> Result<SecretBytes, BridgeErr
         account,
         session,
         session_id,
+        consumed_one_time_key,
         plaintext,
     } = result;
     let mut output = begin_response();
@@ -300,6 +301,7 @@ fn encode_inbound(result: InboundSessionResult) -> Result<SecretBytes, BridgeErr
     write_snapshot(&mut output, session)?;
     write_string(&mut output, &session_id)?;
     write_bytes(&mut output, plaintext.as_slice())?;
+    output.append(&consumed_one_time_key)?;
     Ok(output)
 }
 

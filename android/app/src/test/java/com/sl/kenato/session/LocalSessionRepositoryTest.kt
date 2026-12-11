@@ -234,6 +234,40 @@ class LocalSessionRepositoryTest {
     }
 
     @Test
+    fun inboundDifferentOneTimeKeyDoesNotCommitEvenWithMatchingControl() {
+        val fixture = Fixture()
+        val owner = bytes(0x11, 32)
+        fixture.repository.loadOrCreateAccount(owner)
+        fixture.engine.inboundPlaintext = "expected-control".toByteArray()
+        fixture.engine.inboundConsumedKey = bytes(0x32, 32)
+        val writesBefore = fixture.store.writeCount
+
+        assertThrows(SessionStateException::class.java) {
+            fixture.repository.createInboundSession(
+                ownerIdentityId = owner,
+                localContactId = bytes(0x20, 16),
+                peerIdentityId = bytes(0x30, 32),
+                peerAccountGeneration = 4,
+                peerOlmEd25519IdentityKey = bytes(0x40, 32),
+                peerOlmCurve25519IdentityKey = bytes(0x41, 32),
+                consumedOneTimeKeyId = 1,
+                expectedInitialPlaintext = "expected-control".toByteArray(),
+                messageType = 0,
+                olmMessage = "pre-key".toByteArray(),
+            )
+        }
+
+        assertEquals(writesBefore, fixture.store.writeCount)
+        val state = fixture.repository.currentState(owner)!!
+        assertEquals(2, state.account.oneTimeKeys.size)
+        assertTrue(state.sessions.isEmpty())
+        val result = requireNotNull(fixture.engine.lastInboundResult)
+        assertArrayEquals(ByteArray(32), result.accountSnapshot.pickleKey)
+        assertArrayEquals(ByteArray(32), result.sessionSnapshot.pickleKey)
+        assertArrayEquals(ByteArray(result.plaintext.size), result.plaintext)
+    }
+
+    @Test
     fun inboundAccountAndSessionAdvanceInOneAtomicStateWrite() {
         val fixture = Fixture()
         val owner = bytes(0x11, 32)
@@ -464,6 +498,7 @@ class LocalSessionRepositoryTest {
             storedOneTimeKeyCount = 2,
         )
         var inboundPlaintext = "control".toByteArray()
+        var inboundConsumedKey = bytes(0x31, 32)
         var decryptPlaintext = "plaintext".toByteArray()
         var outboundCalls = 0
         var lastInboundResult: NativeInboundSessionResult? = null
@@ -520,6 +555,7 @@ class LocalSessionRepositoryTest {
             NativeSessionSnapshot("session-in".toByteArray(), bytes(0x74, 32)),
             "session-in-id",
             inboundPlaintext.copyOf(),
+            inboundConsumedKey.copyOf(),
         ).also { lastInboundResult = it }
 
         override fun encryptSession(

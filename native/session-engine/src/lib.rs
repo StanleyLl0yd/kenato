@@ -174,6 +174,8 @@ pub struct InboundSessionResult {
     pub session: EncryptedSnapshot,
     /// Stable vodozemac session id for consistency checks.
     pub session_id: String,
+    /// Public one-time key actually selected by the authenticated pre-key message.
+    pub consumed_one_time_key: [u8; 32],
     /// Authenticated plaintext from the initial pre-key frame.
     pub plaintext: Zeroizing<Vec<u8>>,
 }
@@ -360,6 +362,7 @@ pub fn create_inbound_session(
         account,
         session,
         session_id,
+        consumed_one_time_key: pre_key_message.one_time_key().to_bytes(),
         plaintext,
     })
 }
@@ -657,6 +660,7 @@ mod tests {
             &outbound.initial_message.ciphertext,
         )?;
         assert_eq!(inbound.plaintext.as_slice(), b"kenato-control");
+        assert_eq!(inbound.consumed_one_time_key, bob_otk);
         assert!(format!("{inbound:?}").contains("plaintext: \"[redacted]\""));
         assert_eq!(outbound.session_id, inbound.session_id);
         assert_eq!(

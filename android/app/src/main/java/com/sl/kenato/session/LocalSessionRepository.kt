@@ -348,6 +348,9 @@ internal class LocalSessionRepository(
             account.pickleKey.zeroize()
         }
         try {
+            if (!result.consumedOneTimeKey.contentEquals(consumed.publicKey)) {
+                throw SessionStateException("Authenticated M3 pre-key message used a different local one-time key")
+            }
             if (!result.plaintext.contentEquals(expectedInitialPlaintext)) {
                 throw SessionStateException("Authenticated M3 session-init control plaintext does not match the expected context")
             }
