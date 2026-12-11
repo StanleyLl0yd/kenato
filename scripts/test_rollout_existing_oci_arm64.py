@@ -34,7 +34,18 @@ assert "Unreviewed backend source revision" in retired_current.stderr
 assert text.index('[[ "$expected_source" == "$pinned_source" ]]') < text.index('if (( EUID != 0 ))')
 assert "c3fda56f38ea3b1e7e8243bfc7a0e72ff819af32052e4a377a177e9b86d54107" not in text
 
+# Even the exact previously approved source cannot deploy an obsolete toolchain.
+blocked = subprocess.run(
+    ["bash", str(path), "--apply", "/nonexistent/obsolete-kenato-artifact", "e4ca9fcfc09a4e332f8719cb6a855b75c81de657"],
+    text=True, capture_output=True,
+)
+assert blocked.returncode == 1, (blocked.stdout, blocked.stderr)
+assert "Backend rollout blocked: patched artifact review required" in blocked.stderr
+assert text.index('[[ "$pinned_go" == "$required_go" ]]') < text.index('if (( EUID != 0 ))')
+
 required = [
+    "pinned_go=1.27.4",
+    "required_go=1.27.5",
     'if [[ $# -ne 3 || "$1" != "--apply"',
     'if (( EUID != 0 ))',
     'source_sha=$expected_source',
@@ -106,13 +117,16 @@ for ss_output, should_accept in examples:
 
 
 operator = Path("scripts/Deploy-KenatoGoArm64.ps1").read_text(encoding="utf-8")
-reviewed_digest = "da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949"
+assert "$pinnedGo = '1.27.4'" in operator
+assert "$requiredGo = '1.27.5'" in operator
+assert operator.index("if ($Apply -and $pinnedGo -cne $requiredGo)") < operator.index("& ssh $SshAlias")
+reviewed_digest = "06127ac0b31cc113d544387cd514f3b1e34ce7a3b32939261901104df7833681"
 assert hashlib.sha256(path.read_bytes()).hexdigest() == reviewed_digest
 assert "$sourceSha = 'e4ca9fcfc09a4e332f8719cb6a855b75c81de657'" in operator
 assert "$expectedZipSha = '68b83f5045eb064b4ffac2a1af5c2a33fe8c8725e3426fb9b318614f073010e4'" in operator
 assert "$expectedElfSha = '231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4'" in operator
 assert "$expectedNoticesSha = '83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d'" in operator
-assert "$expectedRootHelperSha = 'da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949'" in operator
+assert "$expectedRootHelperSha = '06127ac0b31cc113d544387cd514f3b1e34ce7a3b32939261901104df7833681'" in operator
 assert f"$expectedRootHelperSha = '{reviewed_digest}'" in operator
 # Historical sources and archive hashes must not re-enter either helper.
 for obsolete in ("e47c4b14ed9a930bf523cd12056df72d1ebbd63d", "445a87900b1cf3b9b3beec880aece0bb4824ee08f303ed240e657482526b71a8", "f1ae1ff0ed2782a2665b29d307b6e2b18d1e6a4536158921a48135a6d85c1b6b"):

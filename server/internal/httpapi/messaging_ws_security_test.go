@@ -180,25 +180,78 @@ func TestMessagingWSSAuthenticatedRegistryCapacityAndReplacement(t *testing.T) {
 	peers := make([]*messagingPeer, 0, maxAuthenticatedConnections)
 	for i := 0; i < maxAuthenticatedConnections; i++ {
 		identityID := bytes.Repeat([]byte{byte(i + 1)}, messaging.IdentityIDBytes)
-		peer := &messagingPeer{identityID: identityID}
+		peer := newMessagingPeer(nil, identityID)
+		defer peer.cancel()
 		if old, err := s.registerPeer(peer); err != nil || old != nil {
 			t.Fatalf("register peer %d: old=%p err=%v", i, old, err)
 		}
 		peers = append(peers, peer)
 	}
 
-	overflow := &messagingPeer{identityID: bytes.Repeat([]byte{0xfe}, messaging.IdentityIDBytes)}
+	overflow := newMessagingPeer(nil, bytes.Repeat([]byte{0xfe}, messaging.IdentityIDBytes))
+	defer overflow.cancel()
 	if _, err := s.registerPeer(overflow); !errors.Is(err, errMessagingCapacity) {
 		t.Fatalf("registry overflow error = %v, want %v", err, errMessagingCapacity)
 	}
 
-	replacement := &messagingPeer{identityID: bytes.Clone(peers[0].identityID)}
+	replacement := newMessagingPeer(nil, peers[0].identityID)
+	defer replacement.cancel()
 	old, err := s.registerPeer(replacement)
 	if err != nil {
 		t.Fatalf("replacement at capacity: %v", err)
 	}
 	if old != peers[0] {
 		t.Fatal("same-identity replacement did not return the previous authenticated peer")
+	}
+}
+
+func TestMessagingWSSQueuesAuthenticationBeforePublishingRecipient(t *testing.T) {
+	s := NewMessagingWebSocketServer(fakeMessagingAuthenticator{}, newFakeMessagingMailbox())
+	peer := newMessagingPeer(nil, testIdentity(0x71))
+	defer peer.cancel()
+	if old, err := s.registerPeer(peer); err != nil || old != nil {
+		t.Fatalf("register: old=%p err=%v", old, err)
+	}
+
+	envelope := testEnvelope(testIdentity(0x72), peer.identityID, 0x73)
+	encoded, err := messaging.EncodeEnvelope(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, recipient, joined, err := s.beginDirect(envelope, encoded)
+	if err != nil || pending == nil || recipient != peer || joined {
+		t.Fatalf("direct routing lookup failed: %v", err)
+	}
+	defer s.finishPending(pending, nil)
+	delivery, err := messaging.EncodeServerFrame(messaging.ServerFrame{
+		ProtocolVersion: messaging.ProtocolVersion,
+		Delivery:        &envelope,
+	})
+	if err != nil || !recipient.tryEnqueue(delivery) {
+		t.Fatalf("queue direct delivery: %v", err)
+	}
+	if len(peer.outbound) != 2 {
+		t.Fatal("missing authentication or delivery frame")
+	}
+	first, err := messaging.DecodeServerFrame(<-peer.outbound)
+	if err != nil || !first.Authenticated || first.Delivery != nil {
+		t.Fatalf("authentication was not first: %v", err)
+	}
+	second, err := messaging.DecodeServerFrame(<-peer.outbound)
+	if err != nil || second.Delivery == nil || !bytes.Equal(second.Delivery.MessageID, envelope.MessageID) {
+		t.Fatalf("unexpected second frame: %v", err)
+	}
+
+	blocked := newMessagingPeer(nil, peer.identityID)
+	defer blocked.cancel()
+	if !blocked.tryEnqueue(delivery) {
+		t.Fatal("prepare nonempty queue")
+	}
+	if _, err := s.registerPeer(blocked); !errors.Is(err, errMessagingCapacity) {
+		t.Fatalf("nonempty registration queue: %v", err)
+	}
+	if s.peers[string(peer.identityID)] != peer {
+		t.Fatal("failed registration replaced the current peer")
 	}
 }
 
