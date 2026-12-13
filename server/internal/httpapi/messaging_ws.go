@@ -310,6 +310,7 @@ func (s *MessagingWebSocketServer) runPeerWriter(peer *messagingPeer) {
 				peer.stop()
 				return
 			}
+			peer.wakeExpiredMailboxInflight(s.clock().UTC().Unix())
 		}
 	}
 }
@@ -591,6 +592,19 @@ func (p *messagingPeer) markMailboxInflight(senderIdentityID, messageID []byte, 
 	}
 	p.mailboxInflight[key] = expiresAt
 	return true
+}
+
+// A page blocked by unacknowledged rows may advance when those rows expire.
+// Reuse the existing heartbeat; idle peers without expired entries need no SQL read.
+func (p *messagingPeer) wakeExpiredMailboxInflight(now int64) {
+	p.mailboxMu.Lock()
+	defer p.mailboxMu.Unlock()
+	for _, expiresAt := range p.mailboxInflight {
+		if expiresAt <= now {
+			p.signalDrain()
+			return
+		}
+	}
 }
 
 // A durable mailbox row can expire without an ACK while the socket remains open.
