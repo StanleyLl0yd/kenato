@@ -193,6 +193,37 @@ class VoiceCapabilityConsentRepositoryTest {
     }
 
     @Test
+    fun successfulWriteWithoutCommitCannotReportConsentMutationSuccess() {
+        val f = Fixture()
+        f.store.dropWrites = true
+        assertThrows(VoiceCapabilityConsentException::class.java) { f.issue() }
+        assertEquals(null, f.store.bytes)
+
+        f.store.dropWrites = false
+        val challenge = f.issue()
+        val proof = f.sign(challenge)
+        val pending = f.store.bytes!!.copyOf()
+        f.store.dropWrites = true
+        assertThrows(VoiceCapabilityConsentException::class.java) {
+            f.repository.confirmSignedProof(OWNER, f.peer, f.keys.public.encoded, proof, true)
+        }
+        assertArrayEquals(pending, f.store.bytes)
+        assertFalse(f.repository.isVoiceVersion2Confirmed(OWNER, f.peer, f.keys.public.encoded))
+
+        f.store.dropWrites = false
+        f.repository.confirmSignedProof(OWNER, f.peer, f.keys.public.encoded, proof, true)
+        val approved = f.store.bytes!!.copyOf()
+        f.store.dropWrites = true
+        assertThrows(VoiceCapabilityConsentException::class.java) {
+            f.repository.revoke(OWNER, f.peer)
+        }
+        assertArrayEquals(approved, f.store.bytes)
+        f.store.dropWrites = false
+        f.repository.revoke(OWNER, f.peer)
+        assertFalse(f.newRepository().isVoiceVersion2Confirmed(OWNER, f.peer, f.keys.public.encoded))
+    }
+
+    @Test
     fun tamperWrongOwnerAndWrongAadNeverExposeSupportOrChallenge() {
         val f = Fixture()
         val challenge = f.issue()
@@ -362,10 +393,12 @@ class VoiceCapabilityConsentRepositoryTest {
     private class MemoryStore : VoiceCapabilityEncryptedStore {
         var bytes: ByteArray? = null
         var failWrites = false
+        var dropWrites = false
         var failClear = false
         override fun read(): ByteArray? = bytes?.copyOf()
         override fun write(bytes: ByteArray): Boolean {
             if (failWrites) return false
+            if (dropWrites) return true
             this.bytes = bytes.copyOf()
             return true
         }
