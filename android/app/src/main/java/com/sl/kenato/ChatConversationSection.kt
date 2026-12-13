@@ -176,7 +176,7 @@ internal fun ColumnScope.ChatConversationSection(
                     label = { Text("Encrypted message") },
                 )
                 Button(
-                    onClick = { controller.sendText(draft) { onDraftStaged() } },
+                    onClick = { controller.sendText(peer, draft) { onDraftStaged() } },
                     enabled = !state.busy && draft.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {

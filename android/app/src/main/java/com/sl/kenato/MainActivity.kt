@@ -699,7 +699,7 @@ private fun KenatoApp(
                             )
                         }
                         Button(
-                            onClick = controller::issueVoiceCapabilityChallenge,
+                            onClick = { controller.issueVoiceCapabilityChallenge(peer) },
                             enabled = !state.busy && !state.voiceCapabilityConfirmed,
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("1. Issue one-time challenge for this peer") }
@@ -734,7 +734,7 @@ private fun KenatoApp(
                         ) { Text("Import challenge QR from an image") }
                         Button(
                             onClick = {
-                                controller.approveAndSignVoiceCapabilityChallenge(voiceChallengeInput) {
+                                controller.approveAndSignVoiceCapabilityChallenge(peer, voiceChallengeInput) {
                                     voiceChallengeInput = ""
                                 }
                             },
@@ -772,7 +772,7 @@ private fun KenatoApp(
                         ) { Text("Import signed proof QR from an image") }
                         Button(
                             onClick = {
-                                controller.approveAndImportVoiceCapabilityProof(voiceProofInput) {
+                                controller.approveAndImportVoiceCapabilityProof(peer, voiceProofInput) {
                                     voiceProofInput = ""
                                 }
                             },

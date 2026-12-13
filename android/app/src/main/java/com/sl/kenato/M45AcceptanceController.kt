@@ -67,6 +67,13 @@ internal data class M45AcceptanceUiState(
     val error: String? = null,
 )
 
+internal fun requireM45SelectedPeer(expectedPeer: String, currentPeer: ByteArray): ByteArray {
+    check(decodeM45IdentityId(expectedPeer).contentEquals(currentPeer)) {
+        "Selected contact changed; action was not applied"
+    }
+    return currentPeer
+}
+
 internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private val processGate = processTransportGate(appContext)
@@ -218,13 +225,15 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
 
     fun selectContact(peerIdentityId: String, onSelected: () -> Unit = {}) =
         launchOperation("Contact selected", onSuccess = onSelected) {
-        clearEphemeralVoiceQr()
-        val owner = requireOwnerIdentityId()
-        val peer = decodeM45IdentityId(peerIdentityId)
-        val exists = contactState.contacts(owner).any { it.identityId.contentEquals(peer) }
-        if (!exists) throw IllegalArgumentException("Selected contact is not pinned locally")
-        if (!preferences.edit().putString(KEY_SELECTED_PEER, peerIdentityId).commit()) {
-            throw IllegalStateException("Unable to persist selected contact")
+        synchronized(processGate) {
+            clearEphemeralVoiceQr()
+            val owner = requireOwnerIdentityId()
+            val peer = decodeM45IdentityId(peerIdentityId)
+            val exists = contactState.contacts(owner).any { it.identityId.contentEquals(peer) }
+            if (!exists) throw IllegalArgumentException("Selected contact is not pinned locally")
+            if (!preferences.edit().putString(KEY_SELECTED_PEER, peerIdentityId).commit()) {
+                throw IllegalStateException("Unable to persist selected contact")
+            }
         }
     }
 
@@ -243,19 +252,22 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         }
     }
 
-    fun sendText(text: String, onStaged: () -> Unit = {}) =
+    fun sendText(expectedPeer: String, text: String, onStaged: () -> Unit = {}) =
         launchOperation("Message staged for durable delivery", onSuccess = onStaged) {
-        val peer = selectedPeerBytes()
-        requireRuntime().sendText(peer, text)
-    }
+            synchronized(processGate) {
+                val peer = requireSelectedPeer(expectedPeer)
+                requireRuntime().sendText(peer, text)
+            }
+        }
 
     /**
      * These three explicit local UI gestures form an offline challenge / signature /
      * proof flow. None of them starts a call or probes an M4 text-only client.
      */
     fun dialVoice(expectedPeer: String) = launchOperation("Voice call requested") {
-        check(foreground && encodePeerId(selectedPeerBytes()) == expectedPeer)
-        requireRuntime().dialVoice(decodeM45IdentityId(expectedPeer))
+        check(foreground)
+        val peer = requireSelectedPeer(expectedPeer)
+        requireRuntime().dialVoice(peer)
     }
 
     fun actVoice(key: VoiceCallKey, kind: VoiceCallEventKind) =
@@ -264,9 +276,9 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             requireRuntime().actVoice(key, kind)
         }
 
-    fun issueVoiceCapabilityChallenge() = launchOperation("Voice capability challenge ready to share") {
+    fun issueVoiceCapabilityChallenge(expectedPeer: String) = launchOperation("Voice capability challenge ready to share") {
         localTrustMutation {
-            val peer = selectedPeerBytes()
+            val peer = requireSelectedPeer(expectedPeer)
             val challenge = voiceCapability.issueChallengeQr(peer)
             ephemeralVoiceChallenge = challenge
             ephemeralVoiceProof = null
@@ -274,10 +286,10 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         }
     }
 
-    fun approveAndSignVoiceCapabilityChallenge(qr: String, onSigned: () -> Unit = {}) =
+    fun approveAndSignVoiceCapabilityChallenge(expectedPeer: String, qr: String, onSigned: () -> Unit = {}) =
         launchOperation("Signed voice capability proof ready to share", onSuccess = onSigned) {
             localTrustMutation {
-                val peer = selectedPeerBytes()
+                val peer = requireSelectedPeer(expectedPeer)
                 val proof = voiceCapability.approveAndSignChallengeQr(peer, qr.trim())
                 ephemeralVoiceChallenge = null
                 ephemeralVoiceProof = proof
@@ -285,10 +297,10 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             }
         }
 
-    fun approveAndImportVoiceCapabilityProof(qr: String, onImported: () -> Unit = {}) =
+    fun approveAndImportVoiceCapabilityProof(expectedPeer: String, qr: String, onImported: () -> Unit = {}) =
         launchOperation("Pinned voice capability proof accepted", onSuccess = onImported) {
             localTrustMutation {
-                val peer = selectedPeerBytes()
+                val peer = requireSelectedPeer(expectedPeer)
                 voiceCapability.approveAndImportProofQr(peer, qr.trim())
                 clearEphemeralVoiceQr()
             }
@@ -299,10 +311,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             // No service origin, healthy transport or active runtime is required
             // for explicit local denial. Serialize with grants and WSS callbacks.
             processGate.localRevocation {
-                val currentPeer = selectedPeerBytes()
-                if (encodePeerId(currentPeer) != peerIdentityId) {
-                    throw IllegalStateException("Selected contact changed; reset was not applied")
-                }
+                val currentPeer = requireSelectedPeer(peerIdentityId)
                 voiceCapability.revokeLocalCapability(currentPeer)
                 clearEphemeralVoiceQr()
                 voiceConsentResetEpoch++
@@ -518,6 +527,9 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             ?: throw IllegalStateException("Initialize the local identity first")
         return decodeM45IdentityId(identity.identityId)
     }
+
+    private fun requireSelectedPeer(expectedPeer: String): ByteArray =
+        requireM45SelectedPeer(expectedPeer, selectedPeerBytes())
 
     private fun selectedPeerBytes(): ByteArray {
         val owner = requireOwnerIdentityId()

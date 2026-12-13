@@ -53,6 +53,20 @@ class M45AcceptanceRuntimeTest {
     }
 
     @Test
+    fun selectedPeerMustStillMatchTheExplicitUiRecipient() {
+        val first = ByteArray(32) { 1 }
+        val second = ByteArray(32) { 2 }
+        val expected = Base64.getUrlEncoder().withoutPadding().encodeToString(first)
+        assertArrayEquals(first, requireM45SelectedPeer(expected, first))
+        assertThrows(IllegalStateException::class.java) {
+            requireM45SelectedPeer(expected, second)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireM45SelectedPeer("$expected=", first)
+        }
+    }
+
+    @Test
     fun creatorFlowPausesTransportMaintainsBootstrapThenRestarts() {
         val fixture = Fixture()
         val runtime = fixture.runtime()
