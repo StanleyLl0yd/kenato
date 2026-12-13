@@ -101,6 +101,78 @@ func TestMailboxInflightExpiresWithoutAckOnLongLivedPeer(t *testing.T) {
 	}
 }
 
+func TestMailboxHeartbeatWakesNextPageAfterUnacknowledgedExpiry(t *testing.T) {
+	mailbox := newFakeMessagingMailbox()
+	senderID, recipientID := testIdentity(0x71), testIdentity(0x72)
+	now := time.Unix(1_800_000_000, 0)
+	s := NewMessagingWebSocketServer(fakeMessagingAuthenticator{}, mailbox)
+	s.clock = func() time.Time { return now }
+	peer := newMessagingPeer(nil, recipientID)
+	defer peer.cancel()
+
+	rows := make([]messaging.MailboxDelivery, 0, messaging.MaxMailboxDeliveryPage+1)
+	for i := 1; i <= messaging.MaxMailboxDeliveryPage+1; i++ {
+		envelope := testEnvelope(senderID, recipientID, 0x73)
+		binary.BigEndian.PutUint64(envelope.MessageID, uint64(i))
+		envelope.ExpiresAtUnixSeconds = now.Unix() + 1
+		if i > messaging.MaxMailboxDeliveryPage {
+			envelope.ExpiresAtUnixSeconds = now.Unix() + 60
+		} else if !peer.markMailboxInflight(senderID, envelope.MessageID, envelope.ExpiresAtUnixSeconds) {
+			t.Fatal("prepare in-flight page")
+		}
+		encoded, err := messaging.EncodeEnvelope(envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, messaging.MailboxDelivery{
+			SenderIdentityID: senderID, RecipientIdentityID: recipientID,
+			MessageID: envelope.MessageID, ExpiresAtUnixSeconds: envelope.ExpiresAtUnixSeconds,
+			EncodedEnvelope: encoded,
+		})
+	}
+	mailbox.deliveries[string(recipientID)] = rows
+	if err := s.drainMailboxOnce(peer); err != nil || len(peer.outbound) != 0 {
+		t.Fatal("in-flight first page must not be duplicated")
+	}
+	peer.wakeExpiredMailboxInflight(now.Unix())
+	select {
+	case <-peer.wakeDrain:
+		t.Fatal("unexpired in-flight page triggered unnecessary read")
+	default:
+	}
+
+	now = now.Add(time.Second)
+	// Model the production SQL expiry filter without any ACK or new store event.
+	mailbox.deliveries[string(recipientID)] = rows[messaging.MaxMailboxDeliveryPage:]
+	peer.wakeExpiredMailboxInflight(now.Unix())
+	select {
+	case <-peer.wakeDrain:
+	default:
+		t.Fatal("heartbeat did not wake delivery after expiry")
+	}
+	if err := s.drainMailboxOnce(peer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case frame := <-peer.outbound:
+		delivery, err := messaging.DecodeServerFrame(frame)
+		if err != nil || delivery.Delivery == nil || !bytes.Equal(delivery.Delivery.MessageID, rows[len(rows)-1].MessageID) {
+			t.Fatalf("unexpected next page delivery: %v", err)
+		}
+	default:
+		t.Fatal("next page was not delivered")
+	}
+	if len(peer.mailboxInflight) != 1 {
+		t.Fatal("expired entries were not pruned")
+	}
+	peer.wakeExpiredMailboxInflight(now.Unix())
+	select {
+	case <-peer.wakeDrain:
+		t.Fatal("fresh next page triggered unnecessary read")
+	default:
+	}
+}
+
 func TestMailboxInflightHasHardCapacity(t *testing.T) {
 	peer := newMessagingPeer(nil, testIdentity(0x72))
 	defer peer.cancel()
