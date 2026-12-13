@@ -23,6 +23,7 @@ on:
       - 'scripts/test_adapt_upstream_webrtc_jni.py'
       - 'docs/development/research/m160-g722-factory-only.patch'
       - 'docs/development/research/m160-android-jni-packaging.*'
+      - 'docs/development/research/rustc-demangle-0.1.28.LICENSE-*'
 
 permissions: {}
 

@@ -31,9 +31,18 @@ class NdkNoticeTests(unittest.TestCase):
             (self.root / name).write_bytes(data)
             rows.append((label, name, *ndk.identity(data)))
             combined += b"\n\n=== " + label.encode("ascii") + b" ===\n" + data
+        ndk_combined = combined
+        for label, name, size, digest in ndk.RUST_NOTICES:
+            data = (ndk.RUST_NOTICE_DIR / name).read_bytes()
+            self.assertEqual(ndk.identity(data), (size, digest))
+            (self.root / name).write_bytes(data)
+            combined += b"\n\n=== " + label.encode("ascii") + b" ===\n" + data
         self.combined = combined
         expected = pack.canonical_zip({**self.members, pack.NOTICE: combined})
-        for name, value in (("NDK_NOTICES", tuple(rows)), ("FINAL_NOTICE", ndk.identity(combined)),
+        for name, value in (("NDK_NOTICES", tuple(rows)),
+                            ("NDK_FINAL_NOTICE", ndk.identity(ndk_combined)),
+                            ("RUST_NOTICE_DIR", self.root),
+                            ("FINAL_NOTICE", ndk.identity(combined)),
                             ("FINAL_AAR_SIZE", len(expected))):
             context = patch.object(ndk, name, value)
             context.start()
@@ -53,6 +62,18 @@ class NdkNoticeTests(unittest.TestCase):
 
     def test_modified_notice_fails_closed(self):
         (self.root / "NOTICE").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            ndk.finalize(self.aar, self.output, self.root, self.crt)
+        self.assertFalse(self.output.exists())
+
+    def test_modified_rust_notice_fails_closed(self):
+        (self.root / ndk.RUST_NOTICES[0][1]).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            ndk.finalize(self.aar, self.output, self.root, self.crt)
+        self.assertFalse(self.output.exists())
+
+    def test_missing_rust_notice_fails_closed(self):
+        (self.root / ndk.RUST_NOTICES[1][1]).unlink()
         with self.assertRaises(ValueError):
             ndk.finalize(self.aar, self.output, self.root, self.crt)
         self.assertFalse(self.output.exists())

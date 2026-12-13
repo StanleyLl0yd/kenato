@@ -16,8 +16,18 @@ CRT_HASHES = (
     "30e30317d994ba92e2efc8ac878b88d36babdb87dcf981b5bdc478fde451a92b  crtbegin_so.o\n"
     "bd8ca7451afaaffa734ffc1dfca13c88cf9630d862d8051187c1343d28592d4e  crtend_so.o\n"
 )
-FINAL_NOTICE = (860623, "1d9be1e72776588ffbb5d78521f04a45c043a36c39083acf1e561450cc3e0c40")
-FINAL_AAR_SIZE = 15436182
+NDK_FINAL_NOTICE = (860623, "1d9be1e72776588ffbb5d78521f04a45c043a36c39083acf1e561450cc3e0c40")
+RUST_NOTICE_DIR = Path(__file__).resolve().parents[1] / "docs/development/research"
+RUST_NOTICES = (
+    ("rustc-demangle 0.1.28 (MIT OR Apache-2.0) LICENSE-MIT",
+     "rustc-demangle-0.1.28.LICENSE-MIT", 1057,
+     "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"),
+    ("rustc-demangle 0.1.28 (MIT OR Apache-2.0) LICENSE-APACHE",
+     "rustc-demangle-0.1.28.LICENSE-APACHE", 10847,
+     "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"),
+)
+FINAL_NOTICE = (872658, "bd00a549fee923a3997ac7787163eeb406f94e10dabf74d36d49314ba54170d2")
+FINAL_AAR_SIZE = 15448217
 
 
 def identity(data):
@@ -35,6 +45,20 @@ def append_ndk(base, directory):
         if not data.decode("utf-8", "strict").strip() or b"\0" in data:
             raise ValueError("Invalid NDK notice text")
         result += b"\n\n=== " + label.encode("ascii") + b" ===\n" + data
+    if identity(result) != NDK_FINAL_NOTICE:
+        raise ValueError("Exact NDK NOTICE mismatch")
+    return result
+
+
+def append_rust(base):
+    result = base
+    for label, name, size, digest in RUST_NOTICES:
+        data = bounded(RUST_NOTICE_DIR / name, size)
+        if identity(data) != (size, digest):
+            raise ValueError(f"Exact Rust notice mismatch: {name}")
+        if not data.decode("utf-8", "strict").strip() or b"\0" in data:
+            raise ValueError("Invalid Rust notice text")
+        result += b"\n\n=== " + label.encode("ascii") + b" ===\n" + data
     if identity(result) != FINAL_NOTICE:
         raise ValueError("Exact final NOTICE mismatch")
     return result
@@ -48,7 +72,7 @@ def finalize(aar, output, directory, crt_evidence):
     original = inventory(raw)
     with zipfile.ZipFile(aar) as archive:
         members = {name: archive.read(name) for name in original}
-    members[NOTICE] = append_ndk(members[NOTICE], directory)
+    members[NOTICE] = append_rust(append_ndk(members[NOTICE], directory))
     derived = canonical_zip(members)
     expected = {**original, NOTICE: {"bytes": FINAL_NOTICE[0], "sha256": FINAL_NOTICE[1]}}
     if len(derived) != FINAL_AAR_SIZE or inventory(derived) != expected:
