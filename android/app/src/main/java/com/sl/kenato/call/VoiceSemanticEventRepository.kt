@@ -294,7 +294,7 @@ internal class DurableVoiceSemanticEventRepository(
             bytes.fill(0)
         }
         if (encrypted.isEmpty() || encrypted.size > VoiceSemanticEventStateCodec.MAX_ENCRYPTED_BYTES ||
-            !encryptedStore.write(encrypted)
+            !encryptedStore.write(encrypted) || encryptedStore.read()?.contentEquals(encrypted) != true
         ) {
             throw VoiceSemanticEventException("Voice semantic event was not durably written")
         }

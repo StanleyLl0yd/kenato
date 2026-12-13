@@ -117,6 +117,51 @@ class VoiceSemanticEventRepositoryTest {
     }
 
     @Test
+    fun falselySuccessfulSemanticWriteCannotImportReplayOrAuthorizeAck() {
+        val semanticStore = MemoryStore().also { it.dropWrites = true }
+        val replayStore = MemoryReplayStore()
+        val semantic = DurableVoiceSemanticEventRepository(
+            semanticStore, JvmTestAesGcmCipher(), VoiceSemanticClock { NOW },
+        )
+        val facade = VoiceInboundPersistenceFacade(
+            VoiceInboundHandoffRecovery(VoiceSignalReplayJournal(replayStore)), semantic,
+        )
+        val handoff = offer(83)
+        assertThrows(VoiceSemanticEventException::class.java) {
+            facade.importCommittedHandoff(OWNER, handoff, NOW)
+        }
+        assertEquals(0, replayStore.writes)
+        assertTrue(facade.verifiedPendingLiveReceipts(OWNER, NOW).isEmpty())
+        semanticStore.dropWrites = false
+        facade.importCommittedHandoff(OWNER, handoff, NOW)
+        assertEquals(1, facade.verifiedPendingLiveReceipts(OWNER, NOW).size)
+    }
+
+    @Test
+    fun falselySuccessfulReplayWriteCannotCompleteImport() {
+        val semanticStore = MemoryStore()
+        val replayStore = MemoryReplayStore().also { it.dropWrites = true }
+        val semantic = DurableVoiceSemanticEventRepository(
+            semanticStore, JvmTestAesGcmCipher(), VoiceSemanticClock { NOW },
+        )
+        val facade = VoiceInboundPersistenceFacade(
+            VoiceInboundHandoffRecovery(VoiceSignalReplayJournal(replayStore)), semantic,
+        )
+        val handoff = offer(83)
+        assertThrows(VoiceInboundHandoffRecoveryException::class.java) {
+            facade.importCommittedHandoff(OWNER, handoff, NOW)
+        }
+        assertEquals(1, semanticStore.writes)
+        assertThrows(VoiceInboundPersistenceException::class.java) {
+            facade.verifiedPendingLiveReceipts(OWNER, NOW)
+        }
+        replayStore.dropWrites = false
+        facade.importCommittedHandoff(OWNER, handoff, NOW)
+        assertEquals(1, semanticStore.writes)
+        assertEquals(1, facade.verifiedPendingLiveReceipts(OWNER, NOW).size)
+    }
+
+    @Test
     fun orphanSemanticEventBlocksAllPreviouslyValidAckCandidates() {
         val semanticStore = MemoryStore()
         val replayStore = MemoryReplayStore()
@@ -336,11 +381,13 @@ class VoiceSemanticEventRepositoryTest {
         var bytes: ByteArray? = null
         var writes = 0
         var failWrites = false
+        var dropWrites = false
 
         override fun read(): ByteArray? = bytes?.copyOf()
 
         override fun write(bytes: ByteArray): Boolean {
             if (failWrites) return false
+            if (dropWrites) return true
             this.bytes = bytes.copyOf()
             writes++
             return true
@@ -358,9 +405,11 @@ class VoiceSemanticEventRepositoryTest {
         var bytes: ByteArray? = null
         var writes = 0
         var failWrites = false
+        var dropWrites = false
         override fun read(): ByteArray? = bytes?.copyOf()
         override fun write(value: ByteArray): Boolean {
             if (failWrites) return false
+            if (dropWrites) return true
             bytes = value.copyOf()
             writes++
             return true
