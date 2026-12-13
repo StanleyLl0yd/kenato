@@ -1,11 +1,17 @@
 # Go 1.27.4 Linux ARM64 backend rebuild and guarded rollout
 
-Status: **FRESH ARTIFACT VERIFIED — HOST ROLLOUT NOT PERFORMED** for #91.
+Status (2026-12-11): **ROLLOUT BLOCKED — GO 1.27.5 REBUILD REQUIRED** for #91.
+Current govulncheck reports GO-2026-7052 and GO-2026-7038 in Go 1.27.4.
+Go 1.27.5 was released 2026-12-08 (https://go.dev/doc/devel/release).
+The historical artifact below is no longer eligible for deployment. Both operator
+helpers reject application before host mutation until new exact-main artifact
+hashes and toolchain identity are reviewed and pinned. Do not execute the
+historical rollout commands below. Historical measurements are preserved.
 Go 1.27.4 fixes GO-2026-6859/CVE-2026-97054. The prior 1.27.3 and
 superseded 1.27.4 artifacts, including 15841313732, must never be deployed.
-Only the exact newly pinned artifact below is eligible after protected
-integration, outstanding applicable license review, and explicit operator
-authorization of a maintenance window. No new server, TURN, M6 or feature
+The previously pinned artifact was eligible only under the earlier review;
+it is now retired. A fresh exact-main artifact, review and operator authorization
+are required. No new server, TURN, M6 or feature
 change. Independent measurements of the live endpoint remain mandatory.
 
 ## Verified five-member artifact

@@ -147,6 +147,7 @@ func (s *MessagingWebSocketServer) handle(w http.ResponseWriter, r *http.Request
 	peer := newMessagingPeer(conn, identityID)
 	oldPeer, err := s.registerPeer(peer)
 	if err != nil {
+		peer.cancel()
 		logMessagingWssDiagnostic("registration_rejected", "capacity_or_shutdown")
 		s.writeImmediateError(conn, messaging.MessagingErrorRetryLater, nil)
 		return
@@ -176,13 +177,6 @@ func (s *MessagingWebSocketServer) handle(w http.ResponseWriter, r *http.Request
 		s.runMailboxDrain(peer, messagingPingInterval)
 	}()
 
-	authenticatedFrame, err := messaging.EncodeServerFrame(messaging.ServerFrame{
-		ProtocolVersion: messaging.ProtocolVersion,
-		Authenticated:   true,
-	})
-	if err != nil || !peer.tryEnqueue(authenticatedFrame) {
-		return
-	}
 	peer.signalDrain()
 
 	s.readPeer(peer)
@@ -401,19 +395,28 @@ func (s *MessagingWebSocketServer) untrackHandshake(conn *websocket.Conn) {
 }
 
 func (s *MessagingWebSocketServer) registerPeer(peer *messagingPeer) (*messagingPeer, error) {
+	authenticatedFrame, err := messaging.EncodeServerFrame(messaging.ServerFrame{
+		ProtocolVersion: messaging.ProtocolVersion,
+		Authenticated:   true,
+	})
+	if err != nil {
+		return nil, err
+	}
 	key := string(peer.identityID)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
-		s.mu.Unlock()
 		return nil, errMessagingServerClosed
 	}
 	oldPeer := s.peers[key]
 	if oldPeer == nil && len(s.peers) >= maxAuthenticatedConnections {
-		s.mu.Unlock()
+		return nil, errMessagingCapacity
+	}
+	// Queue confirmation before publishing the recipient to concurrent routing.
+	if len(peer.outbound) != 0 || !peer.tryEnqueue(authenticatedFrame) {
 		return nil, errMessagingCapacity
 	}
 	s.peers[key] = peer
-	s.mu.Unlock()
 	return oldPeer, nil
 }
 

@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  Verify the exact reviewed Go 1.27.4 GitHub artifact on Windows and optionally
-  apply it to the EXISTING OCI instance using the operator's SSH config.
+  Verify the historical Go 1.27.4 artifact on Windows. Deployment is blocked
+  pending review of the patched Go 1.27.5 artifact.
 .DESCRIPTION
   No secrets are accepted, saved or logged. Without -Apply: local checks only.
   The remote helper itself enforces exact source/ELF pins, health and rollback.
@@ -23,12 +23,18 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$pinnedGo = '1.27.4'
+$requiredGo = '1.27.5'
+if ($Apply -and $pinnedGo -cne $requiredGo) {
+    throw 'Backend rollout blocked: patched artifact review required'
+}
+
 # Verify only the reviewed replacement artifact before permitting any SSH.
 $sourceSha = 'e4ca9fcfc09a4e332f8719cb6a855b75c81de657'
 $expectedZipSha = '68b83f5045eb064b4ffac2a1af5c2a33fe8c8725e3426fb9b318614f073010e4'
 $expectedElfSha = '231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4'
 $expectedNoticesSha = '83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d'
-$expectedRootHelperSha = 'da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949'
+$expectedRootHelperSha = '06127ac0b31cc113d544387cd514f3b1e34ce7a3b32939261901104df7833681'
 $zipSha = (Get-FileHash -LiteralPath $ArtifactZip -Algorithm SHA256).Hash.ToLowerInvariant()
 
 if ($zipSha -cne $expectedZipSha) {
