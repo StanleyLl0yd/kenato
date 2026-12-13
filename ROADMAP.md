@@ -1,6 +1,6 @@
 # Kenato Roadmap
 
-Kenato is developed milestone-first. Scope expands only after the current milestone's exit criteria are satisfied.
+Kenato is developed milestone-first. Scope expands only after the applicable milestone's exit criteria are satisfied. After M5 exits, the owner-approved video and text workstreams below may proceed in parallel; shared prerequisites and release gates still apply.
 
 ## M0 — Foundation
 
@@ -116,6 +116,17 @@ Status: **Active** (2026-10-09; tracker #84). **Delivery scope frozen 2026-11-10
 
 Exit: #116 actual Android call path, #88 permitted media adapter, and #87 two-phone security/physical acceptance all pass; separately verify #91 deployed OCI backend. Keep M5 OPEN until then, and M6 closed. The former generic roadmap's coturn fallback is explicitly deferred, not silently implemented. See `docs/development/M5_CALL_STATE.md` and `docs/security/M5_PHYSICAL_ACCEPTANCE_PROTOCOL.md`.
 
+## Post-M5 — Parallel Video and Text Development
+
+Status: **Planned** (owner decision 2026-12-13; [#116](https://github.com/StanleyLl0yd/kenato/issues/116#issuecomment-7678293787)). Begin only after M5's voice security, physical acceptance and authorized `0.0.5` release are complete. No video or text feature expansion is part of M5.
+
+- **Video workstream:** develop private, identity-bound, one-to-one end-to-end encrypted video calls, reusing the accepted voice signaling, call lifecycle and reviewed WebRTC foundation where appropriate. Define and review camera consent, permissions, codec support, media confidentiality, resource limits, teardown and physical device acceptance before activation.
+- **Text workstream:** evolve the existing M4/M4.5 one-to-one E2EE messaging into a mature, usable chat experience. Preserve established identity/session, durable retry/ACK, offline delivery, replay protection, local history and upgrade compatibility.
+- **Shared foundation:** coordinate M6 calling/lifecycle prerequisites and later reliability/security gates, common UI, protocol, storage and dependencies. Use separate scoped issues/PRs; avoid duplicate owners or conflicting protocol changes. Each independently usable increment may be released without waiting for the other workstream, but only after its applicable review, compatibility, security, physical acceptance, protected integration and signing gates.
+- Exact feature scope, milestone numbering and release allocation will be established at M5 exit. No implicit approval of TURN/STUN, new infrastructure, group communication, attachments or other scope expansion. No plaintext fallback.
+
+The existing M6–M12 milestones retain their substantive acceptance requirements. Parallel development does not waive shared prerequisites or require both workstreams to finish in the same release.
+
 ## M6 — Real Mobile Calling
 
 - foreground/background call lifecycle;
@@ -180,4 +191,4 @@ Possible work only after evidence of need:
 - self-hosting improvements;
 - multi-device research.
 
-Groups, video, federation, and richer media are separate architecture milestones and are not implicit extensions of 1.0.
+Groups, federation, and richer media beyond the planned one-to-one video and text workstreams are separate architecture milestones and are not implicit extensions of 1.0. Video and further text development are planned in parallel after M5, not restricted to post-1.0; their exact release allocation remains to be established.
