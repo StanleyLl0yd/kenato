@@ -8,7 +8,7 @@ Kenato is an Android-first, privacy-first communication app for:
 - minimal end-to-end encrypted text messaging;
 - invite-only contact establishment.
 
-Public user discovery, phone numbers, email accounts, groups, files, cloud history, and multi-device synchronization are not part of the current delivery scope. M5 is audio-only. After M5, video and text communication may develop in parallel under the roadmap and its existing acceptance gates; their exact release allocation is not yet fixed.
+The first stable release intentionally excludes public user discovery, phone numbers, email accounts, groups, files, cloud history, and multi-device synchronization. M5 is audio-only. After M5, video and text communication may develop in parallel under the roadmap and its existing acceptance gates; their exact release allocation is not yet fixed.
 
 ## High-level architecture
 
@@ -196,7 +196,7 @@ Planned media stack:
 
 - WebRTC;
 - Opus;
-- ICE/STUN;
+- ICE;
 - direct P2P ICE only for M5, without implicit external STUN;
 - a later relay fallback only after a separate architecture and owner decision.
 
