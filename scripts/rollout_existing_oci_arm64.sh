@@ -14,19 +14,19 @@ if [[ $# -ne 3 || "$1" != "--apply" || ! "$3" =~ ^[0-9a-f]{40}$ ]]; then
   usage >&2
   exit 2
 fi
-# Historical payload is retained for audit only until a patched artifact is reviewed.
+# Only the exact reviewed Go 1.27.5 payload is eligible.
 
 artifact_dir="$2"
 expected_source="$3"
 # Hard-pin the previously source-verified GitHub Actions artifact. A checksum
 # carried inside the same untrusted archive is not an independent trust anchor.
-pinned_source=e4ca9fcfc09a4e332f8719cb6a855b75c81de657
-pinned_binary=231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4
+pinned_source=38867adb4b8aa51403476b19bdb43b6c119dbaa5
+pinned_binary=4eea8586f275676dc28c2fa143a91b6e96ae76fc00e866635a7efb0d9bfe4c1a
 pinned_notices=83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d
 [[ "$expected_source" == "$pinned_source" ]] || {
   echo 'Unreviewed backend source revision' >&2; exit 1;
 }
-pinned_go=1.27.4
+pinned_go=1.27.5
 required_go=1.27.5
 [[ "$pinned_go" == "$required_go" ]] || {
   echo 'Backend rollout blocked: patched artifact review required' >&2; exit 1;
@@ -73,7 +73,7 @@ grep -Fxq "third_party_notices_sha256=$pinned_notices" "$artifact_dir/PROVENANCE
 [[ "$(sha256sum "$artifact_dir/THIRD_PARTY_NOTICES.txt" | awk '{print $1}')" == "$pinned_notices" ]] || {
   echo 'Artifact notice SHA-256 mismatch' >&2; exit 1;
 }
-grep -Fq 'go1.27.4' "$artifact_dir/GO_BUILD_INFO.txt"
+grep -Fq 'go1.27.5' "$artifact_dir/GO_BUILD_INFO.txt"
 grep -Fq "vcs.revision=$expected_source" "$artifact_dir/GO_BUILD_INFO.txt"
 grep -Fq 'vcs.modified=false' "$artifact_dir/GO_BUILD_INFO.txt"
 grep -Fq 'GOOS=linux' "$artifact_dir/GO_BUILD_INFO.txt"
