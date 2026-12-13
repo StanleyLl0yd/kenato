@@ -369,7 +369,7 @@ internal class ConversationHistoryRepository(
 
     private fun persist(state: ConversationHistoryState) {
         val encoded = ConversationHistoryStateCodec.encode(state)
-        if (!stateStore.write(encoded)) {
+        if (!stateStore.write(encoded) || !stateStore.matchesPersisted(encoded)) {
             throw ConversationHistoryException("Unable to durably persist conversation history")
         }
     }

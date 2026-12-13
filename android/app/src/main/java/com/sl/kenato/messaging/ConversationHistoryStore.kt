@@ -11,6 +11,8 @@ internal interface ConversationHistoryStore {
 
     fun write(value: ByteArray): Boolean
 
+    fun matchesPersisted(value: ByteArray): Boolean = read()?.contentEquals(value) == true
+
     fun clear(): Boolean
 }
 
@@ -76,6 +78,32 @@ internal class AtomicFileConversationHistoryStore(context: Context) : Conversati
         } catch (error: Exception) {
             runCatching { file.failWrite(output) }
             throw ConversationHistoryException("Unable to atomically persist conversation history", error)
+        }
+    }
+
+    override fun matchesPersisted(value: ByteArray): Boolean {
+        // AtomicFile.finishWrite can report a failed rename only through logging.
+        // Verify the exact recovered file without allocating another full history snapshot.
+        val buffer = ByteArray(READ_BUFFER_BYTES)
+        return try {
+            file.openRead().use { input ->
+                var offset = 0
+                while (offset < value.size) {
+                    val count = input.read(buffer, 0, minOf(buffer.size, value.size - offset))
+                    if (count <= 0) return false
+                    for (index in 0 until count) {
+                        if (buffer[index] != value[offset + index]) return false
+                    }
+                    offset += count
+                }
+                input.read() == -1
+            }
+        } catch (_: FileNotFoundException) {
+            false
+        } catch (error: Exception) {
+            throw ConversationHistoryException("Unable to verify persisted conversation history", error)
+        } finally {
+            buffer.fill(0)
         }
     }
 

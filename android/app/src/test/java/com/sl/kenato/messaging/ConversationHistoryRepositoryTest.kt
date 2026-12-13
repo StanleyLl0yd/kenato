@@ -376,6 +376,41 @@ class ConversationHistoryRepositoryTest {
     }
 
     @Test
+    fun reportedWriteSuccessWithoutFirstCommitDoesNotPublishPendingAck() {
+        val fixture = Fixture()
+        val handoff = handoff(1)
+        fixture.store.dropWrites = true
+
+        assertThrows(ConversationHistoryException::class.java) {
+            fixture.repository.importInboundPendingAck(OWNER, handoff)
+        }
+        assertTrue(fixture.repository.pendingInboundAcks(OWNER).isEmpty())
+
+        fixture.store.dropWrites = false
+        fixture.repository.importInboundPendingAck(OWNER, handoff)
+        assertArrayEquals(handoff.messageId, fixture.repository.pendingInboundAcks(OWNER).single().messageId)
+    }
+
+    @Test
+    fun reportedAcceptanceWriteSuccessWithoutCommitLeavesOutboundPending() {
+        val fixture = Fixture()
+        val handoff = outboundHandoff(2)
+        fixture.repository.importOutboundPendingAcceptance(OWNER, handoff)
+        fixture.store.dropWrites = true
+
+        assertThrows(ConversationHistoryException::class.java) {
+            fixture.repository.markOutboundAccepted(
+                OWNER,
+                MessagingSendAccepted(PEER.copyOf(), handoff.messageId.copyOf()),
+            )
+        }
+        assertEquals(
+            ConversationHistoryStateCodec.DELIVERY_STATE_PENDING_ACCEPTANCE,
+            fixture.repository.pendingOutboundAcceptances(OWNER).single().deliveryState,
+        )
+    }
+
+    @Test
     fun returnedRecordsDoNotAliasPersistedHistory() {
         val fixture = Fixture()
         val imported = fixture.repository.importInboundPendingAck(OWNER, handoff(1))
@@ -401,11 +436,13 @@ class ConversationHistoryRepositoryTest {
         var value: ByteArray? = null
         var writeCount = 0
         var failWrites = false
+        var dropWrites = false
 
         override fun read(): ByteArray? = value?.copyOf()
 
         override fun write(value: ByteArray): Boolean {
             if (failWrites) return false
+            if (dropWrites) return true
             this.value = value.copyOf()
             writeCount++
             return true
