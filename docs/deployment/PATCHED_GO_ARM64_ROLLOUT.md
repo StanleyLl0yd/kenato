@@ -1,37 +1,33 @@
-# Go 1.27.4 Linux ARM64 backend rebuild and guarded rollout
+# Go 1.27.5 Linux ARM64 backend rebuild and guarded rollout
 
-Status (2026-12-11): **ROLLOUT BLOCKED — GO 1.27.5 REBUILD REQUIRED** for #91.
-Current govulncheck reports GO-2026-7052 and GO-2026-7038 in Go 1.27.4.
-Go 1.27.5 was released 2026-12-08 (https://go.dev/doc/devel/release).
-The historical artifact below is no longer eligible for deployment. Both operator
-helpers reject application before host mutation until new exact-main artifact
-hashes and toolchain identity are reviewed and pinned. Do not execute the
-historical rollout commands below. Historical measurements are preserved.
-Go 1.27.4 fixes GO-2026-6859/CVE-2026-97054. The prior 1.27.3 and
-superseded 1.27.4 artifacts, including 15841313732, must never be deployed.
-The previously pinned artifact was eligible only under the earlier review;
-it is now retired. A fresh exact-main artifact, review and operator authorization
-are required. No new server, TURN, M6 or feature
-change. Independent measurements of the live endpoint remain mandatory.
+Status (2026-12-13): exact-main artifact verified for #91; operator rollout
+and physical HTTPS/WSS acceptance are pending. This pin update does not
+authorize a production change window or imply that the running host is patched.
+
+Go 1.27.5 fixes GO-2026-7052 and GO-2026-7038 reported in Go 1.27.4.
+All earlier 1.27.3 and 1.27.4 artifacts are retired, including 15841313732
+and 16270663951. Historical measurements remain in repository history and #91.
+No new server, TURN, M6 or feature change.
 
 ## Verified five-member artifact
 
-- Source: `e4ca9fcfc09a4e332f8719cb6a855b75c81de657` (protected main, signed merge #224).
-- [Actions run 48278791758](https://github.com/StanleyLl0yd/kenato/actions/runs/48278791758), artifact 16270663951.
-- ZIP: 9532060 bytes; SHA-256 `68b83f5045eb064b4ffac2a1af5c2a33fe8c8725e3426fb9b318614f073010e4`.
-- ELF: 16656693 bytes; SHA-256 `231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4`.
+- Source: `38867adb4b8aa51403476b19bdb43b6c119dbaa5` (protected signed main).
+- [Actions run 49140345128](https://github.com/StanleyLl0yd/kenato/actions/runs/49140345128), artifact 16686454271.
+- ZIP: 9553985 bytes; SHA-256 `ae626c8412c2deef555d09da71a7a1bc32d53f0e0cefe6ebaa0723bb45145158`.
+- ELF: 16669846 bytes; SHA-256 `4eea8586f275676dc28c2fa143a91b6e96ae76fc00e866635a7efb0d9bfe4c1a`.
 - Notice bundle: 131241 bytes; SHA-256 `83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d`.
-- Root helper LF-only SHA-256: `da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949`.
+- Root helper LF-only SHA-256: `5d8a63617d01a828581b1c0489f5b6000433493a259b7cdb90a75a55819d5ef7`.
 
-All five main push workflows succeeded. The downloaded ZIP independently
-matched the authenticated artifact digest, all ZIP CRCs passed, exactly
-five regular members were present, and extracted ELF/notice hashes matched
-the build log, manifest and provenance. Actual ELF header and embedded Go
-build information were inspected: ELF64 AArch64, go1.27.4, CGO_ENABLED=0,
-GOOS=linux, GOARCH=arm64, exact clean VCS revision. Subsequent merge #216
-changed only Gitleaks workflow/ignore/verification files, not backend source
-or build inputs. This is byte verification, not host acceptance or a claim
-that every nested licensing obligation has been resolved.
+All four exact-main push workflows passed (CI 49131782853, CodeQL
+49131782818, Security 49131782833, Gitleaks 49131782828). The downloaded
+ZIP independently matched the authenticated artifact digest, all ZIP CRCs
+passed, and exactly five regular members were present. Extracted ELF and
+notice hashes matched the manifest and provenance. Actual ELF header and
+embedded Go build information were inspected: ELF64 AArch64, go1.27.5,
+CGO_ENABLED=0, GOOS=linux, GOARCH=arm64, exact clean VCS revision. Embedded
+build metadata matched GO_BUILD_INFO.txt. This is byte verification, not
+host acceptance or a claim that every nested licensing obligation has
+been resolved.
 
 The ZIP contains `kenato-server-linux-arm64`, `SHA256SUMS`,
 `GO_BUILD_INFO.txt`, `PROVENANCE.txt`, and `THIRD_PARTY_NOTICES.txt`.
@@ -69,7 +65,7 @@ with `-SshAlias kenato -Apply`, or run the reviewed shell helper on the
 existing OCI host with an operator-controlled extracted directory:
 
 ```sh
-sudo bash scripts/rollout_existing_oci_arm64.sh --apply /path/to/extracted-artifact e4ca9fcfc09a4e332f8719cb6a855b75c81de657
+sudo bash scripts/rollout_existing_oci_arm64.sh --apply /path/to/extracted-artifact 38867adb4b8aa51403476b19bdb43b6c119dbaa5
 ```
 
 The wrapper validates the LF-normalized root helper hash before SSH; it
