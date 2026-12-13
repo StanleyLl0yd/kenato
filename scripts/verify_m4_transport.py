@@ -50,6 +50,7 @@ for fragment in (
     "io.ReadFull(s.random, challengeBytes)",
     "s.auth.VerifyIdentitySignature",
     "oldPeer, err := s.registerPeer(peer)",
+    "if len(peer.outbound) != 0 || !peer.tryEnqueue(authenticatedFrame)",
     "oldPeer.stop()",
     "handshakeSlots: make(chan struct{}, maxUnauthenticatedHandshakes)",
     "outbound:        make(chan []byte, messagingOutboundQueueDepth)",
@@ -64,6 +65,14 @@ for fragment in (
     "CompressionContextTakeover",
 ):
     forbid("server/internal/httpapi/messaging_ws.go", ws, fragment)
+
+registration = ws.partition("func (s *MessagingWebSocketServer) registerPeer(")[2].partition(
+    "func (s *MessagingWebSocketServer) unregisterPeer("
+)[0]
+queue_confirmation = registration.find("!peer.tryEnqueue(authenticatedFrame)")
+publish_peer = registration.find("s.peers[key] = peer")
+if queue_confirmation < 0 or publish_peer < 0 or queue_confirmation > publish_peer:
+    errors.append("messaging_ws.go: queue authenticated confirmation before peer publication")
 
 routing_path = "server/internal/httpapi/messaging_routing.go"
 routing = read(routing_path)
@@ -119,6 +128,7 @@ for fragment in (
     "TestMessagingWSSOversizedApplicationFrameDisconnectsPeer",
     "TestMessagingWSSBoundsUnauthenticatedHandshakeFlood",
     "TestMessagingWSSAuthenticatedRegistryCapacityAndReplacement",
+    "TestMessagingWSSQueuesAuthenticationBeforePublishingRecipient",
     "TestMessagingWSSBoundsPerPeerSendFlood",
 ):
     require("server/internal/httpapi/messaging_ws_security_test.go", security_tests, fragment)
