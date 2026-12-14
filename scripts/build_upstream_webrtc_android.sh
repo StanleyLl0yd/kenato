@@ -127,7 +127,8 @@ target = s[start:end]
 flag = '      "-Wl,--build-id",\n'
 if s.count(anchor) != 1 or target.count(flag) != 1:
     raise ValueError("Unexpected shared-library build target")
-p.write_text(s[:start] + target.replace(flag, flag + '      "-Wl,-Map=kenato-libjingle-link.map",\n', 1) + s[end:], encoding="utf-8")
+p.write_text(s[:start] + target.replace(flag, flag + '      "-Wl,-Map=kenato-libjingle-link.map",\n'
+                         '      "-Wl,--reproduce=kenato-libjingle-link.tar",\n', 1) + s[end:], encoding="utf-8")
 PY
 test "$(git -C third_party diff --name-only HEAD --)" = jni_zero/BUILD.gn
 git diff --binary HEAD -- > "$E/actual-source.patch"
@@ -230,6 +231,15 @@ map="$OUT/kenato-libjingle-link.map"
 test -f "$map" && test ! -L "$map"
 test "$(stat -c %s "$map")" -gt 0 && test "$(stat -c %s "$map")" -le 134217728
 cp "$map" "$E/actual-link.map"
+# LLD wrote the actual input snapshot inside the disposable build tree.
+# Retain only hashes, never the reproduce archive or object/member bytes.
+stage=actual_lld_snapshot
+ar_tool="$PWD/third_party/llvm-build/Release+Asserts/bin/llvm-ar"
+test -x "$ar_tool"
+python3 "$KENATO/scripts/capture_upstream_lld_reproduce.py" \
+  "$OUT/kenato-libjingle-link.tar" "$map" "$PWD" "$OUT" "$ar_tool" \
+  "$E/link-edge.json" "$E/ndk-crt-evidence/crt-object-sha256.txt" "$E/actual-lld-inputs.json"
+rm -f -- "$OUT/kenato-libjingle-link.tar"
 nm_tool="$PWD/third_party/llvm-build/Release+Asserts/bin/llvm-nm"
 test -x "$nm_tool"
 sha256sum "$nm_tool" > "$E/llvm-nm.sha256"

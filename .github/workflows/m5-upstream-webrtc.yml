@@ -15,6 +15,8 @@ on:
       - 'scripts/test_verify_upstream_webrtc_java.py'
       - 'scripts/capture_m5_m160_link_evidence.py'
       - 'scripts/test_capture_m5_m160_link_evidence.py'
+      - 'scripts/capture_upstream_lld_reproduce.py'
+      - 'scripts/test_capture_upstream_lld_reproduce.py'
       - 'scripts/package_upstream_webrtc_notice.py'
       - 'scripts/test_package_upstream_webrtc_notice.py'
       - 'scripts/prepare_upstream_kenato_probe.py'
@@ -53,6 +55,7 @@ jobs:
           python3 -m py_compile scripts/inspect_upstream_webrtc_aar.py scripts/verify_upstream_webrtc_java.py
           python3 scripts/test_verify_upstream_webrtc_java.py
           python3 scripts/test_capture_m5_m160_link_evidence.py
+          python3 scripts/test_capture_upstream_lld_reproduce.py
           python3 scripts/test_package_upstream_webrtc_notice.py
           python3 scripts/test_finalize_upstream_webrtc_ndk.py
           python3 scripts/test_adapt_upstream_webrtc_jni.py
