@@ -5,7 +5,6 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 
 from security_baseline_helpers import MAX_POLICY_XML_BYTES, read_policy_xml, tracked_sensitive_paths
 
@@ -32,7 +31,7 @@ class SecurityBaselineHelpersTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "manifest.xml"
             path.write_bytes(b"<manifest>")
-            with self.assertRaises(ET.ParseError):
+            with self.assertRaisesRegex(SyntaxError, "no element found"):
                 read_policy_xml(path)
             path.write_bytes(b" " * (MAX_POLICY_XML_BYTES + 1))
             with self.assertRaisesRegex(ValueError, "size limit"):
