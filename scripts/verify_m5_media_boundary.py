@@ -109,7 +109,7 @@ def inspect(snapshot: dict[str, bytes]) -> list[str]:
         errors.append("M160 candidate: incomplete pinned variant or release isolation")
 
     for path, raw in sorted(snapshot.items()):
-        if path.endswith((".aar", ".jar", ".so")) and path.startswith("android/app/src/"):
+        if path.lower().endswith((".aar", ".jar", ".so")) and path.startswith("android/app/src/"):
             errors.append(f"{path}: vendored Android native/JAR/AAR binary requires review")
             continue
         if path.endswith(("AndroidManifest.xml",)) and path.startswith("android/app/src/"):

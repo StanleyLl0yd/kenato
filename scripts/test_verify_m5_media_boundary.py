@@ -66,7 +66,10 @@ class BoundaryTests(unittest.TestCase):
 
     def test_catches_prepackaged_aar_and_so(self):
         for path in ("android/app/src/main/assets/media.aar",
-                     "android/app/src/main/jniLibs/arm64-v8a/libmedia.so"):
+                     "android/app/src/main/jniLibs/arm64-v8a/libmedia.so",
+                     "android/app/src/main/assets/media.AAR",
+                     "android/app/src/main/assets/media.JaR",
+                     "android/app/src/main/jniLibs/arm64-v8a/libmedia.SO"):
             state = baseline()
             state[path] = b"binary"
             self.assertTrue(any("vendored" in e for e in gate.inspect(state)))

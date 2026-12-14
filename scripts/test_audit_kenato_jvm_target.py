@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -38,6 +39,18 @@ class AuditTests(unittest.TestCase):
             with zipfile.ZipFile(jar, "w") as archive:
                 archive.writestr("com/sl/kenato/MainActivity.class", header(69))
             with self.assertRaisesRegex(TargetAuditError, "exceeds allowed"):
+                audit(Path(directory))
+
+    def test_duplicate_generated_class_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            jar = Path(directory) / "intermediates" / "classes.jar"
+            jar.parent.mkdir(parents=True)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                with zipfile.ZipFile(jar, "w") as archive:
+                    archive.writestr("com/sl/kenato/MainActivity.class", header(61))
+                    archive.writestr("com/sl/kenato/MainActivity.class", header(61))
+            with self.assertRaisesRegex(TargetAuditError, "duplicate generated class"):
                 audit(Path(directory))
 
     def test_java17_in_generated_jar_pass(self):
