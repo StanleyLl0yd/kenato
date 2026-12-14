@@ -67,16 +67,30 @@ class NdkNoticeTests(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_modified_rust_notice_fails_closed(self):
-        (self.root / ndk.RUST_NOTICES[0][1]).write_bytes(b"changed")
-        with self.assertRaises(ValueError):
-            ndk.finalize(self.aar, self.output, self.root, self.crt)
-        self.assertFalse(self.output.exists())
+        for _, name, _, _ in ndk.RUST_NOTICES:
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.read_bytes()
+                path.write_bytes(b"changed")
+                try:
+                    with self.assertRaises(ValueError):
+                        ndk.finalize(self.aar, self.output, self.root, self.crt)
+                    self.assertFalse(self.output.exists())
+                finally:
+                    path.write_bytes(original)
 
     def test_missing_rust_notice_fails_closed(self):
-        (self.root / ndk.RUST_NOTICES[1][1]).unlink()
-        with self.assertRaises(ValueError):
-            ndk.finalize(self.aar, self.output, self.root, self.crt)
-        self.assertFalse(self.output.exists())
+        for _, name, _, _ in ndk.RUST_NOTICES:
+            with self.subTest(name=name):
+                path = self.root / name
+                original = path.read_bytes()
+                path.unlink()
+                try:
+                    with self.assertRaises(ValueError):
+                        ndk.finalize(self.aar, self.output, self.root, self.crt)
+                    self.assertFalse(self.output.exists())
+                finally:
+                    path.write_bytes(original)
 
     def test_changed_crt_fails_closed(self):
         self.crt.write_text("changed")
