@@ -1,0 +1,89 @@
+name: M5 public offline verification tools
+
+on:
+  push:
+    branches: [m5/offline-go-regression-inputs]
+    paths: [.github/workflows/m5-offline-verification-tools.yml]
+
+permissions: {}
+
+jobs:
+  public-tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact public integration baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 3f0305eb06a57a651282a5a705d23f6b198236af
+          persist-credentials: false
+
+      - name: Set up existing pinned Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Collect public verifier source and official data
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ""
+          GONOSUMDB: ""
+          GONOPROXY: ""
+          GOWORK: "off"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3f0305eb06a57a651282a5a705d23f6b198236af
+          test "$(go env GOVERSION)" = go1.27.5
+          export GOMODCACHE="$RUNNER_TEMP/kenato-public-tools-modcache"
+          export GOBIN="$RUNNER_TEMP/kenato-public-tools-bin"
+          out="$RUNNER_TEMP/kenato-offline-tools"
+          mkdir -p "$GOMODCACHE" "$GOBIN" "$out"
+          go install golang.org/x/vuln/cmd/govulncheck@709015412431dd2b5b28a53c06c70bc02d49074c
+          go install github.com/yoheimuta/protolint/cmd/protolint@v0.56.4
+          go version -m "$GOBIN/govulncheck" > "$out/govulncheck-build-info.txt"
+          go version -m "$GOBIN/protolint" > "$out/protolint-build-info.txt"
+          # The transferred compiler inputs are public source, not tool executables.
+          tar -C "$GOMODCACHE/cache" -czf "$out/tools-modules.tar.gz" download
+          git archive --format=tar HEAD Makefile .protolint.yaml scripts/collect_server_notices.py scripts/report_dependency_licenses.py | gzip -n > "$out/project-verifiers.tar.gz"
+          curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 120 --max-filesize 104857600 --proto '=https' --proto-redir '=https' --output "$out/protoc-33.1.zip" https://github.com/protocolbuffers/protobuf/releases/download/v33.1/protoc-33.1-linux-x86_64.zip
+          printf '%s  %s\n' f3340e28a83d1c637d8bafdeed92b9f7db6a384c26bca880a6e5217b40a4328b "$out/protoc-33.1.zip" | sha256sum -c
+          curl --fail --location --silent --show-error --retry 2 --connect-timeout 15 --max-time 120 --max-filesize 104857600 --proto '=https' --proto-redir '=https' --output "$out/vulndb.zip" https://vuln.go.dev/vulndb.zip
+          unzip -tq "$out/vulndb.zip"
+          unzip -p "$out/vulndb.zip" index/db.json > "$out/vulndb-metadata.json"
+          python3 -m json.tool "$out/vulndb-metadata.json"
+          (
+            cd "$out"
+            sha256sum tools-modules.tar.gz project-verifiers.tar.gz protoc-33.1.zip vulndb.zip govulncheck-build-info.txt protolint-build-info.txt vulndb-metadata.json > SHA256SUMS
+          )
+
+      - name: Retain locked tool sources and exact project verifier files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-offline-public-verifier-sources
+          path: |
+            ${{ runner.temp }}/kenato-offline-tools/tools-modules.tar.gz
+            ${{ runner.temp }}/kenato-offline-tools/project-verifiers.tar.gz
+            ${{ runner.temp }}/kenato-offline-tools/govulncheck-build-info.txt
+            ${{ runner.temp }}/kenato-offline-tools/protolint-build-info.txt
+            ${{ runner.temp }}/kenato-offline-tools/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Retain official compiler archive and vulnerability database snapshot
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-offline-public-verifier-data
+          path: |
+            ${{ runner.temp }}/kenato-offline-tools/protoc-33.1.zip
+            ${{ runner.temp }}/kenato-offline-tools/vulndb.zip
+            ${{ runner.temp }}/kenato-offline-tools/vulndb-metadata.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
