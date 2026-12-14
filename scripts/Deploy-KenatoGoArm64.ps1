@@ -1,8 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-  Verify the exact reviewed Go 1.27.4 GitHub artifact on Windows and optionally
-  apply it to the EXISTING OCI instance using the operator's SSH config.
+  Verify the reviewed Go 1.27.5 artifact; apply only during an authorized window.
 .DESCRIPTION
   No secrets are accepted, saved or logged. Without -Apply: local checks only.
   The remote helper itself enforces exact source/ELF pins, health and rollback.
@@ -23,12 +22,18 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+$pinnedGo = '1.27.5'
+$requiredGo = '1.27.5'
+if ($Apply -and $pinnedGo -cne $requiredGo) {
+    throw 'Backend rollout blocked: patched artifact review required'
+}
+
 # Verify only the reviewed replacement artifact before permitting any SSH.
-$sourceSha = 'e4ca9fcfc09a4e332f8719cb6a855b75c81de657'
-$expectedZipSha = '68b83f5045eb064b4ffac2a1af5c2a33fe8c8725e3426fb9b318614f073010e4'
-$expectedElfSha = '231672fe6580cdf5290dd0e5c5306837b826e5c2eb2e896b37f77005a4bf64f4'
+$sourceSha = '38867adb4b8aa51403476b19bdb43b6c119dbaa5'
+$expectedZipSha = 'ae626c8412c2deef555d09da71a7a1bc32d53f0e0cefe6ebaa0723bb45145158'
+$expectedElfSha = '4eea8586f275676dc28c2fa143a91b6e96ae76fc00e866635a7efb0d9bfe4c1a'
 $expectedNoticesSha = '83be86fa30523991f7e5adc9606a85c9062dffce54045b122181cd0f3a14301d'
-$expectedRootHelperSha = 'da87d2ee6cc2cb2122f15d6b12c90e7bc8ea1d29e38cce3095455f4c2b4da949'
+$expectedRootHelperSha = '5d8a63617d01a828581b1c0489f5b6000433493a259b7cdb90a75a55819d5ef7'
 $zipSha = (Get-FileHash -LiteralPath $ArtifactZip -Algorithm SHA256).Hash.ToLowerInvariant()
 
 if ($zipSha -cne $expectedZipSha) {
@@ -70,7 +75,7 @@ try {
     foreach ($needle in @("source_sha=$sourceSha", 'source_ref=refs/heads/main', 'goos=linux', 'goarch=arm64', 'cgo_enabled=0', "third_party_notices_sha256=$expectedNoticesSha")) {
         if (-not $provenance.Contains($needle)) { throw 'Missing source provenance field.' }
     }
-    foreach ($needle in @('go1.27.4', "vcs.revision=$sourceSha", 'vcs.modified=false', 'GOOS=linux', 'GOARCH=arm64', 'CGO_ENABLED=0')) {
+    foreach ($needle in @('go1.27.5', "vcs.revision=$sourceSha", 'vcs.modified=false', 'GOOS=linux', 'GOARCH=arm64', 'CGO_ENABLED=0')) {
         if (-not $buildInfo.Contains($needle)) { throw 'Missing Go build verification field.' }
     }
 

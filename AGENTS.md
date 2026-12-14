@@ -36,7 +36,7 @@ This changes reviewer eligibility only. All existing substantive security/privac
 
 ## Project
 
-Kenato is a privacy-first mobile communication app focused on 1-to-1 voice calls and minimal end-to-end encrypted messaging.
+Kenato is a privacy-first mobile communication app for 1-to-1 end-to-end encrypted voice, video and text communication. Voice Core is the current delivery priority; video and further text development are planned after M5.
 
 Brand:
 
@@ -50,22 +50,25 @@ M0–M4 are complete. M4 — Minimal Messaging completed tracker #49 through #50
 
 #59/M4.5 is complete after the signed `v0.0.4` closed Android 10/13 physical acceptance (2026-10-08). M5/#84 Voice Core is now the active milestone. Keep voice work in focused reviewed slices and do not start M6 or later milestones before M5 exits. The owner approved an M5 delivery scope freeze (2026-11-10): audio-only, direct-P2P ICE and **no new Kenato server, TURN/coturn or implicit external STUN**. Restrictive NAT/CGNAT failure is an explicit M5 limitation. Keep exact-native, storage, crypto and physical acceptance gates; defer video implementation and M6. Do not expand research work unless needed to close a demonstrated release blocker.
 
-Kenato 1.0 is intentionally narrow:
+Owner decision (2026-12-13; [#116](https://github.com/StanleyLl0yd/kenato/issues/116#issuecomment-7678293787)): after M5 security/physical acceptance and authorized `0.0.5` publication, develop 1-to-1 E2EE video calls and further E2EE text communication in parallel. Do not start either feature expansion during M5. Preserve the existing M4/M4.5 messaging baseline. Reuse shared identity, cryptography, protocol and lifecycle foundations; coordinate shared dependencies and M6–M12 gates; keep scoped issues and PRs separate where practical. Release independently ready increments only after all applicable gates pass. Exact post-M5 feature scope, milestone numbers and release allocation remain to be established in the roadmap.
 
-- 1-to-1 voice calls;
-- minimal end-to-end encrypted text messaging;
+Kenato's intended product scope is intentionally limited to:
+
+- 1-to-1 end-to-end encrypted voice calls;
+- 1-to-1 end-to-end encrypted video calls (planned after M5);
+- 1-to-1 end-to-end encrypted text messaging (existing minimal baseline; further development after M5);
 - invite-only contact establishment;
 - no phone number or email requirement;
 - Android first;
 - RuStore first, Google Play later.
 
-Do not add phone-number identity, email identity, address-book upload, public user search, groups, video, file transfer, cloud history, or multi-device synchronization unless an explicit milestone or owner instruction requires it.
+Do not add phone-number identity, email identity, address-book upload, public user search, groups, file transfer, cloud history, or multi-device synchronization unless an explicit milestone or owner instruction requires it.
 
 ## Core invariants
 
 These are critical project invariants and must not be weakened without an explicit owner decision and corresponding security/architecture review.
 
-1. The server must never require plaintext user messages, call signaling content, or voice content.
+1. The server must never require plaintext user messages, call signaling content, or voice/video media content.
 2. Private identity keys never leave the device.
 3. Contact identity must never change silently.
 4. All untrusted inputs are bounded.
@@ -255,13 +258,13 @@ Do not make reliability improvements by weakening end-to-end encryption or ident
 
 ## Voice calling
 
-Voice is audio-only for 1.0.
+M5 is strictly audio-only. Video development is authorized only after M5 exits, within the reviewed post-M5 parallel roadmap scope. Require explicit camera consent, reviewed permissions and codec/media security, identity-bound admission, deterministic teardown and physical-device acceptance before releasing video. Preserve end-to-end media confidentiality with no plaintext fallback.
 
 Use WebRTC for media transport.
 
 M5 uses direct P2P only and must fail cleanly when NAT traversal is impossible. Do not silently contact a STUN provider or deploy/enable coturn; both require a separate owner-approved privacy and infrastructure decision.
 
-TURN is an untrusted packet relay and must not require plaintext voice.
+TURN is an untrusted packet relay and must not require plaintext voice or video.
 
 Do not introduce a media server that terminates end-to-end media confidentiality unless explicitly approved as a product/security change.
 

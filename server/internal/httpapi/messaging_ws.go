@@ -147,6 +147,7 @@ func (s *MessagingWebSocketServer) handle(w http.ResponseWriter, r *http.Request
 	peer := newMessagingPeer(conn, identityID)
 	oldPeer, err := s.registerPeer(peer)
 	if err != nil {
+		peer.cancel()
 		logMessagingWssDiagnostic("registration_rejected", "capacity_or_shutdown")
 		s.writeImmediateError(conn, messaging.MessagingErrorRetryLater, nil)
 		return
@@ -176,13 +177,6 @@ func (s *MessagingWebSocketServer) handle(w http.ResponseWriter, r *http.Request
 		s.runMailboxDrain(peer, messagingPingInterval)
 	}()
 
-	authenticatedFrame, err := messaging.EncodeServerFrame(messaging.ServerFrame{
-		ProtocolVersion: messaging.ProtocolVersion,
-		Authenticated:   true,
-	})
-	if err != nil || !peer.tryEnqueue(authenticatedFrame) {
-		return
-	}
 	peer.signalDrain()
 
 	s.readPeer(peer)
@@ -316,6 +310,7 @@ func (s *MessagingWebSocketServer) runPeerWriter(peer *messagingPeer) {
 				peer.stop()
 				return
 			}
+			peer.wakeExpiredMailboxInflight(s.clock().UTC().Unix())
 		}
 	}
 }
@@ -401,19 +396,28 @@ func (s *MessagingWebSocketServer) untrackHandshake(conn *websocket.Conn) {
 }
 
 func (s *MessagingWebSocketServer) registerPeer(peer *messagingPeer) (*messagingPeer, error) {
+	authenticatedFrame, err := messaging.EncodeServerFrame(messaging.ServerFrame{
+		ProtocolVersion: messaging.ProtocolVersion,
+		Authenticated:   true,
+	})
+	if err != nil {
+		return nil, err
+	}
 	key := string(peer.identityID)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closed {
-		s.mu.Unlock()
 		return nil, errMessagingServerClosed
 	}
 	oldPeer := s.peers[key]
 	if oldPeer == nil && len(s.peers) >= maxAuthenticatedConnections {
-		s.mu.Unlock()
+		return nil, errMessagingCapacity
+	}
+	// Queue confirmation before publishing the recipient to concurrent routing.
+	if len(peer.outbound) != 0 || !peer.tryEnqueue(authenticatedFrame) {
 		return nil, errMessagingCapacity
 	}
 	s.peers[key] = peer
-	s.mu.Unlock()
 	return oldPeer, nil
 }
 
@@ -588,6 +592,19 @@ func (p *messagingPeer) markMailboxInflight(senderIdentityID, messageID []byte, 
 	}
 	p.mailboxInflight[key] = expiresAt
 	return true
+}
+
+// A page blocked by unacknowledged rows may advance when those rows expire.
+// Reuse the existing heartbeat; idle peers without expired entries need no SQL read.
+func (p *messagingPeer) wakeExpiredMailboxInflight(now int64) {
+	p.mailboxMu.Lock()
+	defer p.mailboxMu.Unlock()
+	for _, expiresAt := range p.mailboxInflight {
+		if expiresAt <= now {
+			p.signalDrain()
+			return
+		}
+	}
 }
 
 // A durable mailbox row can expire without an ACK while the socket remains open.

@@ -8,7 +8,7 @@ Kenato is an Android-first, privacy-first communication app for:
 - minimal end-to-end encrypted text messaging;
 - invite-only contact establishment.
 
-The first stable release intentionally excludes public user discovery, phone numbers, email accounts, groups, video, files, cloud history, and multi-device synchronization.
+The first stable release intentionally excludes public user discovery, phone numbers, email accounts, groups, files, cloud history, and multi-device synchronization. M5 is audio-only. After M5, video and text communication may develop in parallel under the roadmap and its existing acceptance gates; their exact release allocation is not yet fixed.
 
 ## High-level architecture
 
@@ -190,17 +190,17 @@ With #50–#54 complete, M4 Minimal Messaging is closed at the architecture leve
 
 ## Calling
 
-Voice is audio-only for 1.0.
+M5 calling is audio-only. Video development begins only after M5 acceptance and authorized publication of 0.0.5.
 
 Planned media stack:
 
 - WebRTC;
 - Opus;
-- ICE/STUN;
-- P2P when possible;
-- coturn relay when direct connectivity fails.
+- ICE;
+- direct P2P ICE only for M5, without implicit external STUN;
+- a later relay fallback only after a separate architecture and owner decision.
 
-TURN is a packet relay, not a media server. It must not require plaintext voice content. M5 currently implements only deterministic client call-state control; no WebRTC, Opus, authenticated call signaling, or connectivity layer is integrated. The proposed coturn fallback would introduce a new server component and must not be deployed without an explicit owner decision.
+TURN is a packet relay, not a media server. It must not require plaintext voice content. M5 is not complete until the authenticated audio call path, exact native dependency, deployed backend and physical acceptance gates pass. Restrictive NAT or CGNAT failure is an accepted visible limitation of M5, not a reason to weaken encryption or silently introduce external connectivity services.
 
 ## Security invariants
 
