@@ -18,21 +18,43 @@ class NativeNoticesTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.package = {"name": "example", "version": "1.0.0", "source": "registry+https://example.invalid",
                         "manifest_path": str(self.root / "Cargo.toml"), "license": "MIT"}
+        self.lock = (
+            '[[package]]\nname = "example"\nversion = "1.0.0"\n'
+            'source = "registry+https://example.invalid"\n'
+            f'checksum = "{"a" * 64}"\n'
+        ).encode()
 
     def test_exact_text_and_stable_order(self):
         data = b"Copyright 2026\nPermission granted.\n"
         (self.root / "LICENSE-MIT").write_bytes(data)
         (self.root / "NOTICE").write_text("Notice\n", encoding="utf-8")
         metadata = {"packages": [self.package, {"name": "local", "version": "0.1.0", "source": None}]}
-        first = collect(metadata, b"lock")
-        second = collect({"packages": list(reversed(metadata["packages"]))}, b"lock")
+        first = collect(metadata, self.lock)
+        second = collect({"packages": list(reversed(metadata["packages"]))}, self.lock)
         self.assertEqual(first, second)
         self.assertIn(data, first)
         self.assertIn(hashlib.sha256(data).hexdigest().encode(), first)
-        self.assertIn(hashlib.sha256(b"lock").hexdigest().encode(), first)
+        self.assertIn(hashlib.sha256(self.lock).hexdigest().encode(), first)
+
+    def test_metadata_requires_exact_locked_identity(self):
+        for changed in (
+            dict(self.package, version="2.0.0"),
+            dict(self.package, source="registry+https://other.invalid"),
+        ):
+            with self.assertRaisesRegex(ValueError, "missing from Cargo.lock"):
+                collect({"packages": [changed]}, self.lock)
+        for bad in (self.lock + self.lock, self.lock.replace(b"a" * 64, b"x" * 64)):
+            with self.assertRaisesRegex(ValueError, "invalid locked dependency"):
+                collect({"packages": [self.package]}, bad)
+
+    def test_lock_only_package_is_reported_without_claiming_linkage(self):
+        optional = self.lock.replace(b'name = "example"', b'name = "optional"')
+        data = collect({"packages": [self.package]}, self.lock + optional)
+        self.assertIn(b"Locked registry checksum " + b"a" * 64, data)
+        self.assertIn(b"Locked but not resolved in metadata: optional@1.0.0", data)
 
     def test_missing_text_is_explicit(self):
-        self.assertIn(b"OPEN: no license text found", collect({"packages": [self.package]}, b"lock"))
+        self.assertIn(b"OPEN: no license text found", collect({"packages": [self.package]}, self.lock))
 
     def test_source_notice_requires_exact_crate_checksum_and_revision(self):
         checksum = "a" * 64
@@ -66,14 +88,14 @@ class NativeNoticesTest(unittest.TestCase):
 
     def test_duplicate_and_invalid_declared_file_rejected(self):
         with self.assertRaises(ValueError):
-            collect({"packages": [self.package, self.package]}, b"lock")
+            collect({"packages": [self.package, self.package]}, self.lock)
         with self.assertRaises(ValueError):
-            collect({"packages": [dict(self.package, license_file="../outside")]}, b"lock")
+            collect({"packages": [dict(self.package, license_file="../outside")]}, self.lock)
 
     def test_oversized_bundle_rejected(self):
         (self.root / "LICENSE").write_text("license\n", encoding="utf-8")
         with patch("collect_native_notices.MAX_BUNDLE", 100), self.assertRaises(ValueError):
-            collect({"packages": [self.package]}, b"lock")
+            collect({"packages": [self.package]}, self.lock)
 
     def test_rust_std_distribution_document_and_exact_license_text(self):
         html = (b"<h1>Copyright notices for The Rust Standard Library</h1>"

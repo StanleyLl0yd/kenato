@@ -202,7 +202,27 @@ def source_notices(package, root, lock):
         yield relative, source, data
 
 
+def locked_registry_packages(lock):
+    locked = {}
+    for package in tomllib.loads(lock.decode("utf-8"))["package"]:
+        source = package.get("source")
+        if source is None:
+            continue
+        if not source.startswith("registry+"):
+            raise ValueError("Unexpected non-registry locked dependency")
+        key = (package["name"], package["version"], source)
+        checksum = package.get("checksum", "")
+        if key in locked or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
+            raise ValueError("Duplicate or invalid locked dependency checksum")
+        locked[key] = checksum
+    if not locked:
+        raise ValueError("Missing locked registry dependency inventory")
+    return locked
+
+
 def collect(metadata, lock):
+    locked = locked_registry_packages(lock)
+    resolved = set()
     output = bytearray(b"Kenato native Rust third-party notices\n"
                        b"Conservative locked dependency inventory, including build-only and other-target packages.\n"
                        b"Missing texts, nested obligations, Rust standard library, NDK and other Android "
@@ -216,6 +236,10 @@ def collect(metadata, lock):
         if not source.startswith("registry+"):
             raise ValueError("Unexpected non-registry dependency")
         name = f'{package["name"]}@{package["version"]}'
+        key = (package["name"], package["version"], source)
+        if key not in locked:
+            raise ValueError(f"Metadata dependency missing from Cargo.lock: {name}")
+        resolved.add(key)
         if name in seen:
             raise ValueError("Duplicate dependency identity")
         seen.add(name)
@@ -229,6 +253,7 @@ def collect(metadata, lock):
                 raise ValueError("Invalid declared license file")
         files = license_files(root, declared)
         output.extend(f'\n=== {name} | {package.get("license") or "OPEN: no declaration"} ===\n'.encode())
+        output.extend(f"Locked registry checksum {locked[key]}\n".encode())
         supplemental = 0
         for relative, upstream, data in source_notices(package, root, lock):
             supplemental += 1
@@ -254,6 +279,10 @@ def collect(metadata, lock):
             output.extend(b"\n")
             if len(output) > MAX_BUNDLE:
                 raise ValueError("Native notice bundle exceeds limit")
+    # Cargo.lock can retain optional packages outside the selected metadata graph.
+    # Record that distinction; neither inventory proves linked-code membership.
+    for name, version, source in sorted(locked.keys() - resolved):
+        output.extend(f"\nLocked but not resolved in metadata: {name}@{version} | {source}\n".encode())
     if not seen or len(output) > MAX_BUNDLE:
         raise ValueError("Missing or oversized native dependency inventory")
     return bytes(output)
