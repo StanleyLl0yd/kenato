@@ -57,6 +57,7 @@ test-security:
 	python3 scripts/test_collect_server_notices.py
 	python3 scripts/test_collect_native_notices.py
 	python3 scripts/test_collect_android_notices.py
+	python3 scripts/test_security_baseline_helpers.py
 	python3 scripts/verify_security_baseline.py
 	python3 scripts/verify_repository_verification.py
 	python3 scripts/verify_m4_protocol.py

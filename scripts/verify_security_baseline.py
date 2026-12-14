@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 import re
-import subprocess
 import tomllib
 import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 from pathlib import Path
+
+from security_baseline_helpers import read_policy_xml, tracked_sensitive_paths
 
 errors: list[str] = []
 
@@ -26,8 +27,6 @@ jni_toolchain_path = Path("native/session-jni/rust-toolchain.toml")
 jni_source_path = Path("native/session-jni/src/lib.rs")
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
-MAX_POLICY_XML_BYTES = 64 * 1024
-FORBIDDEN_XML_DECLARATIONS = (b"<!DOCTYPE", b"<!ENTITY")
 EXPECTED_ANDROID_NDK = "28.2.13676358"
 EXPECTED_CARGO_NDK = "4.1.2"
 EXPECTED_ANDROID_API = "26"
@@ -47,22 +46,8 @@ EXPECTED_JNI_EXPORTS = {
 
 def parse_xml(path: Path) -> ET.Element | None:
     try:
-        if path.stat().st_size > MAX_POLICY_XML_BYTES:
-            errors.append(f"Android: {path} exceeds the policy XML size limit")
-            return None
-        raw = path.read_bytes()
-    except OSError as error:
-        errors.append(f"Android: unable to read {path}: {error}")
-        return None
-
-    upper = raw.upper()
-    if any(marker in upper for marker in FORBIDDEN_XML_DECLARATIONS):
-        errors.append(f"Android: {path} must not contain DTD or entity declarations")
-        return None
-
-    try:
-        return ET.fromstring(raw)
-    except ET.ParseError as error:
+        return read_policy_xml(path)
+    except (OSError, ValueError, ET.ParseError) as error:
         errors.append(f"Android: unable to parse {path}: {error}")
         return None
 
@@ -422,33 +407,8 @@ for pattern in sorted(missing_ignores):
 if "target/" not in gitignore_patterns:
     errors.append(".gitignore: Rust target/ output must be ignored")
 
-tracked = subprocess.run(
-    ["git", "ls-files"],
-    check=True,
-    capture_output=True,
-    text=True,
-).stdout.splitlines()
-
-sensitive_names = {
-    ".env",
-    ".envrc",
-    "local.properties",
-    "keystore.properties",
-    "secrets.properties",
-}
-sensitive_suffixes = (".jks", ".keystore", ".p12", ".pfx", ".pkcs12", ".pem", ".key")
-
-for name in tracked:
-    path = Path(name)
-    lower_name = path.name.lower()
-    if path.name == ".env.example":
-        continue
-    if (
-        lower_name in sensitive_names
-        or lower_name.startswith(".env.")
-        or lower_name.endswith(sensitive_suffixes)
-    ):
-        errors.append(f"tracked sensitive file is forbidden: {name}")
+for name in tracked_sensitive_paths():
+    errors.append(f"tracked sensitive file is forbidden: {name!r}")
 
 if errors:
     raise SystemExit("\n".join(errors))
