@@ -49,8 +49,12 @@ jobs:
           git rev-parse HEAD:server > "$out/server-tree.txt"
           (
             cd server
+            go mod tidy
+            git diff --exit-code -- go.mod go.sum
             go mod download all
             go mod verify
+            cp go.sum "$out/download-verified-go.sum"
+            go mod tidy
             git diff --exit-code -- go.mod go.sum
           )
           # Export only the public module proxy cache, not arbitrary runner files.
@@ -60,7 +64,7 @@ jobs:
           tar -C "$goroot" -czf "$out/go-linux-amd64.tar.gz" .
           (
             cd "$out"
-            sha256sum source.tar.gz modules.tar.gz go-linux-amd64.tar.gz source-commit.txt server-tree.txt > SHA256SUMS
+            sha256sum source.tar.gz modules.tar.gz go-linux-amd64.tar.gz source-commit.txt server-tree.txt download-verified-go.sum > SHA256SUMS
           )
           du -h "$out"/*
 
@@ -73,6 +77,7 @@ jobs:
             ${{ runner.temp }}/kenato-offline-inputs/source-commit.txt
             ${{ runner.temp }}/kenato-offline-inputs/server-tree.txt
             ${{ runner.temp }}/kenato-offline-inputs/SHA256SUMS
+            ${{ runner.temp }}/kenato-offline-inputs/download-verified-go.sum
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
