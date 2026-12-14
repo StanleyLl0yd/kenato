@@ -25,9 +25,24 @@ RUST_NOTICES = (
     ("rustc-demangle 0.1.28 (MIT OR Apache-2.0) LICENSE-APACHE",
      "rustc-demangle-0.1.28.LICENSE-APACHE", 10847,
      "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"),
+    ("Rust standard library 27724023 LICENSE-MIT",
+     "rust-27724023.LICENSE-MIT", 1068,
+     "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1"),
+    ("Rust standard library 27724023 LICENSE-APACHE",
+     "rust-27724023.LICENSE-APACHE", 9723,
+     "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"),
+    ("Rust standard library 27724023 COPYRIGHT",
+     "rust-27724023.COPYRIGHT", 1571,
+     "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af"),
+    ("Rust standard library 27724023 Unicode-3.0",
+     "rust-27724023.Unicode-3.0.txt", 1995,
+     "f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443"),
+    ("Rust standard library 27724023 additional attribution",
+     "rust-27724023.LIBRARY-ATTRIBUTION", 620,
+     "419d6a80f6aa696d9f7aa03c0f085e31789f83a2ff3dac2f0d38614bc7773515"),
 )
-FINAL_NOTICE = (872658, "bd00a549fee923a3997ac7787163eeb406f94e10dabf74d36d49314ba54170d2")
-FINAL_AAR_SIZE = 15448217
+FINAL_NOTICE = (887912, "dc2be4d1c5a6c2051cd0857fc8f01cd7cc261b011132e8802fe48950c349e8e1")
+FINAL_AAR_SIZE = 15463471
 
 
 def identity(data):

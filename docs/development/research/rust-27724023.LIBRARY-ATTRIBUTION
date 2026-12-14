@@ -1,0 +1,19 @@
+Additional Rust standard library attribution
+Source revision: 277240238554297f93fa9ee3c7643dfa03ccbbb4
+
+library/core/src/slice/memchr.rs
+Original implementation taken from rust-memchr.
+Copyright 2015 Andrew Gallant, bluss and Nicolas Koch
+MIT OR Apache-2.0
+
+library/backtrace
+Copyright 2014 Alex Crichton
+Copyright The Rust Project Developers
+MIT OR Apache-2.0
+
+library/core/src/unicode/unicode_data.rs
+Copyright 1991-2024 Unicode, Inc.
+Unicode-3.0 (license included separately)
+
+Source attribution: pinned source file, REUSE.toml and license-metadata.json.
+The Rust MIT and Apache-2.0 license texts are included above.
