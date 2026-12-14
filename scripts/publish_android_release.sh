@@ -20,7 +20,13 @@ done
 
 (
   cd "$release_dir"
-  sha256sum --check "Kenato-$version.sha256"
+  # Require the exact manifest emitted by the signing workflow, not an arbitrary
+  # set of valid checksum rows.
+  if ! sha256sum -- "Kenato-$version.apk" "Kenato-$version.aab" |
+    cmp -s -- "Kenato-$version.sha256" -; then
+    echo "Release checksum manifest mismatch." >&2
+    exit 1
+  fi
 )
 
 release_id=""
