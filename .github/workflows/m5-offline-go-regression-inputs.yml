@@ -1,0 +1,96 @@
+name: M5 public offline Go regression inputs
+
+on:
+  push:
+    branches: [m5/offline-go-regression-inputs]
+    paths: [.github/workflows/m5-offline-go-regression-inputs.yml]
+
+permissions: {}
+
+jobs:
+  public-inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact public integration baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 3f0305eb06a57a651282a5a705d23f6b198236af
+          persist-credentials: false
+
+      - name: Set up the existing pinned Go toolchain
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Collect only public, locked verification inputs
+        env:
+          GOTOOLCHAIN: local
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+          GOPRIVATE: ""
+          GONOSUMDB: ""
+          GONOPROXY: ""
+          GOWORK: "off"
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 3f0305eb06a57a651282a5a705d23f6b198236af
+          test "$(go env GOVERSION)" = go1.27.5
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = linux/amd64
+          export GOMODCACHE="$RUNNER_TEMP/kenato-public-modcache"
+          mkdir -p "$GOMODCACHE" "$RUNNER_TEMP/kenato-offline-inputs"
+          out="$RUNNER_TEMP/kenato-offline-inputs"
+          git archive --format=tar HEAD server protocol | gzip -n > "$out/source.tar.gz"
+          git rev-parse HEAD > "$out/source-commit.txt"
+          git rev-parse HEAD:server > "$out/server-tree.txt"
+          (
+            cd server
+            go mod download all
+            go mod verify
+            git diff --exit-code -- go.mod go.sum
+          )
+          # Export only the public module proxy cache, not arbitrary runner files.
+          tar -C "$GOMODCACHE/cache" -czf "$out/modules.tar.gz" download
+          goroot="$(go env GOROOT)"
+          test -f "$goroot/LICENSE"
+          tar -C "$goroot" -czf "$out/go-linux-amd64.tar.gz" .
+          (
+            cd "$out"
+            sha256sum source.tar.gz modules.tar.gz go-linux-amd64.tar.gz source-commit.txt server-tree.txt > SHA256SUMS
+          )
+          du -h "$out"/*
+
+      - name: Retain public source and input digests
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-offline-public-source
+          path: |
+            ${{ runner.temp }}/kenato-offline-inputs/source.tar.gz
+            ${{ runner.temp }}/kenato-offline-inputs/source-commit.txt
+            ${{ runner.temp }}/kenato-offline-inputs/server-tree.txt
+            ${{ runner.temp }}/kenato-offline-inputs/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Retain public module input archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-offline-public-modules
+          path: ${{ runner.temp }}/kenato-offline-inputs/modules.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+      - name: Retain the public Go toolchain archive
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-offline-public-go-toolchain
+          path: ${{ runner.temp }}/kenato-offline-inputs/go-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
