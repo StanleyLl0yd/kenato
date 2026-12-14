@@ -34,9 +34,15 @@ RUST_NOTICES = (
     ("Rust standard library 27724023 COPYRIGHT",
      "rust-27724023.COPYRIGHT", 1571,
      "172020dbfd5b53a226dfde77616190a48dcff519b0bc0e6deb91a8450782c4af"),
+    ("Rust standard library 27724023 Unicode-3.0",
+     "rust-27724023.Unicode-3.0.txt", 1995,
+     "f5062c9a188d81dfe66b56db4182dcf9e4b17c0d9b0d311a8e20b3a1b075c443"),
+    ("Rust standard library 27724023 additional attribution",
+     "rust-27724023.LIBRARY-ATTRIBUTION", 620,
+     "419d6a80f6aa696d9f7aa03c0f085e31789f83a2ff3dac2f0d38614bc7773515"),
 )
-FINAL_NOTICE = (885180, "c4a24f33e94196c00c4e39f58908b06acb373cf705c548545d7be7077fd82942")
-FINAL_AAR_SIZE = 15460739
+FINAL_NOTICE = (887912, "dc2be4d1c5a6c2051cd0857fc8f01cd7cc261b011132e8802fe48950c349e8e1")
+FINAL_AAR_SIZE = 15463471
 
 
 def identity(data):
