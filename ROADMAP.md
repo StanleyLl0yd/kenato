@@ -111,6 +111,7 @@ Status: **Active** (2026-10-09; tracker #84). **Delivery scope frozen 2026-11-10
 - audio-only WebRTC + Opus; one exact-keyed PeerConnection, explicit microphone permission and deterministic teardown;
 - **direct P2P ICE only** for M5: no Kenato TURN/coturn/server component and no implicit third-party STUN service. STUN is a separate privacy/architecture decision. Without a relay, CGNAT/restrictive NAT failures are an accepted, user-visible limitation, not a reason for a plaintext downgrade;
 - deterministic call state machine and failure handling; no M6 notifications, background-call feature set, or video implementation;
+- owner decision (2026-12-09): build Kenato-controlled upstream WebRTC ARM64 without the problematic publisher proxy patches (#228), retaining the existing voice integration (#217); only necessary reviewed build/security/license corrections, no approval by successful compilation alone;
 - documented evidence-based review of the exact ARM64 WebRTC binary/source/security/license posture under the single-maintainer review policy in `AGENTS.md`, and real-device JNI/audio checks. Preserve **future video-capable vendor APIs** as a selection constraint; **building a camera/video proof of concept is not an M5 acceptance test**;
 - final exact-head/exact-main CI and repository-wide security review, followed by documented P01-P24 physical acceptance. No unapproved voice APK or modification of signed `v0.0.4`.
 
