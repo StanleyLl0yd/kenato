@@ -1,0 +1,106 @@
+name: M5 offline Android host regression inputs
+
+on:
+  push:
+    branches:
+      - m5/offline-go-regression-inputs
+    paths:
+      - .github/workflows/m5-offline-android-regression-inputs.yml
+
+permissions: {}
+
+jobs:
+  public-inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      EXPECTED_SHA: 3f0305eb06a57a651282a5a705d23f6b198236af
+    steps:
+      - name: Checkout exact public M5 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.EXPECTED_SHA }}
+          persist-credentials: false
+
+      - name: Export tracked public project source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test -z "$(git status --short)"
+          mkdir -p "$RUNNER_TEMP/kenato-source"
+          git archive --format=tar.gz "$EXPECTED_SHA" > "$RUNNER_TEMP/kenato-source/project.tar.gz"
+          git ls-tree -r "$EXPECTED_SHA" > "$RUNNER_TEMP/kenato-source/git-tree.txt"
+          printf '%s\n' "$EXPECTED_SHA" > "$RUNNER_TEMP/kenato-source/source-commit.txt"
+          cd "$RUNNER_TEMP/kenato-source"
+          sha256sum project.tar.gz git-tree.txt source-commit.txt > SHA256SUMS
+
+      - name: Upload public project inputs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kenato-offline-android-public-source
+          path: ${{ runner.temp }}/kenato-source/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verify pinned Gradle Wrapper
+        run: echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
+        with:
+          distribution: temurin
+          java-version: "25"
+          verify-signature: true
+
+      - name: Resolve pinned open-source host test inputs
+        run: |
+          set -euo pipefail
+          export GRADLE_USER_HOME="$RUNNER_TEMP/kenato-host-gradle"
+          project="$RUNNER_TEMP/kenato-host-resolver"
+          output="$RUNNER_TEMP/kenato-host-inputs"
+          mkdir -p "$project" "$output"
+          printf "rootProject.name = 'kenato-host-inputs'\n" > "$project/settings.gradle"
+          cat > "$project/build.gradle" <<'GRADLE'
+          repositories { mavenCentral() }
+          configurations { compiler; tests }
+          dependencies {
+              compiler 'org.jetbrains.kotlin:kotlin-compiler-embeddable:2.4.10'
+              tests 'org.jetbrains.kotlin:kotlin-stdlib:2.4.10'
+              tests 'junit:junit:4.13.2'
+              tests 'com.google.zxing:core:3.5.4'
+          }
+          tasks.register('exportInputs') {
+              doLast {
+                  def out = file(System.getenv('HOST_INPUTS'))
+                  [compiler: configurations.compiler, tests: configurations.tests].each { label, conf ->
+                      def dest = new File(out, label)
+                      dest.mkdirs()
+                      def records = []
+                      conf.resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each { artifact ->
+                          def id = artifact.moduleVersion.id
+                          def name = artifact.file.name
+                          if (new File(dest, name).exists()) throw new GradleException("Duplicate artifact: " + name)
+                          copy { from artifact.file; into dest }
+                          records.add([id.group, id.name, id.version, name].join('\t'))
+                      }
+                      new File(out, label + '.tsv').text = records.join('\n') + '\n'
+                  }
+              }
+          }
+          GRADLE
+          export HOST_INPUTS="$output"
+          ./gradlew --no-daemon --no-configuration-cache -p "$project" exportInputs
+          # Only explicitly resolved OSS artifacts; never export a runner cache, SDK or credentials.
+          cp "$project/build.gradle" "$output/resolver.gradle"
+          cd "$output"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+
+      - name: Upload public host test inputs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kenato-offline-android-host-inputs
+          path: ${{ runner.temp }}/kenato-host-inputs/
+          if-no-files-found: error
+          retention-days: 7
