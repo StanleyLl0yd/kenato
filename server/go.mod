@@ -3,9 +3,9 @@ module github.com/StanleyLl0yd/kenato/server
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	google.golang.org/protobuf v1.36.12
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
