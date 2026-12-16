@@ -19,8 +19,10 @@ type PublishIdentityRequest struct {
 }
 
 type CreateInviteRequest struct {
-	ProtocolVersion uint32
-	Invite          InviteDescriptor
+	ProtocolVersion   uint32
+	Invite            InviteDescriptor
+	CreationRevision  uint64
+	CreationSignature []byte
 }
 
 type RedeemInviteRequest struct {
@@ -105,17 +107,40 @@ func DecodeCreateInviteRequest(data []byte) (CreateInviteRequest, error) {
 			}
 			request.Invite, err = decodeInviteDescriptor(raw)
 			return n, err
+		case 3:
+			if seen&4 != 0 {
+				return 0, ErrMalformedWire
+			}
+			seen |= 4
+			parsed, n, err := consumeUint64(wireType, value)
+			request.CreationRevision = parsed
+			return n, err
+		case 4:
+			if seen&8 != 0 {
+				return 0, ErrMalformedWire
+			}
+			seen |= 8
+			raw, n, err := consumeBoundedBytes(wireType, value, MaxSignatureBytes)
+			request.CreationSignature = raw
+			return n, err
 		default:
 			return consumeUnknown(number, wireType, value)
 		}
 	})
-	return request, err
+	if err != nil {
+		return CreateInviteRequest{}, err
+	}
+	if seen != 15 || request.CreationRevision == 0 || request.CreationRevision > math.MaxInt64 || !validSignature(request.CreationSignature) {
+		return CreateInviteRequest{}, ErrMalformedWire
+	}
+	return request, nil
 }
 
-func EncodeCreateInviteResponse(expiresAtUnixSeconds int64) []byte {
+func EncodeCreateInviteResponse(expiresAtUnixSeconds int64, revision uint64) []byte {
 	var out []byte
 	out = appendUint32Field(out, 1, ProtocolVersion)
 	out = appendInt64Field(out, 2, expiresAtUnixSeconds)
+	out = appendUint64Field(out, 3, revision)
 	return out
 }
 

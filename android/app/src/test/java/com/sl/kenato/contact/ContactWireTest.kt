@@ -109,17 +109,27 @@ class ContactWireTest {
     }
 
     @Test
-    fun createInviteResponseRequiresPositiveExpiry() {
+    fun createInviteResponseRequiresPositiveExpiryAndRevision() {
         val valid = TestProto().apply {
             uint(1, CONTACT_PROTOCOL_VERSION.toLong())
             uint(2, 1_789_003_600L)
+            uint(3, 7)
         }.bytes()
         val zero = TestProto().apply {
             uint(1, CONTACT_PROTOCOL_VERSION.toLong())
             uint(2, 0)
+            uint(3, 7)
         }.bytes()
 
+        val legacy = TestProto().apply {
+            uint(1, CONTACT_PROTOCOL_VERSION.toLong())
+            uint(2, 1_789_003_600L)
+        }.bytes()
         assertEquals(1_789_003_600L, ContactWire.decodeCreateInviteResponse(valid).expiresAtEpochSeconds)
+        assertEquals(7L, ContactWire.decodeCreateInviteResponse(valid).creationRevision)
+        assertThrows(ContactProtocolException::class.java) {
+            ContactWire.decodeCreateInviteResponse(legacy)
+        }
         assertThrows(ContactProtocolException::class.java) {
             ContactWire.decodeCreateInviteResponse(zero)
         }

@@ -18,7 +18,14 @@ import javax.crypto.spec.GCMParameterSpec
  * Physically independent no-backup encrypted capability state. Never share
  * the M5 semantic SDP/ICE file or the M3 encrypted pickle file.
  */
-internal class AtomicFileVoiceCapabilityEncryptedStore(context: Context) : VoiceCapabilityEncryptedStore {
+internal class AtomicFileVoiceCapabilityEncryptedStore(
+    context: Context,
+    private val maximumBytes: Int = VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES,
+) : VoiceCapabilityEncryptedStore, VoiceConsentEpochRawStore {
+    init {
+        require(maximumBytes in VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES..
+            (VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES + 128))
+    }
     private val file = AtomicFile(
         File(context.applicationContext.noBackupFilesDir, "kenato_m5_voice_capabilities_v1.enc"),
     )
@@ -34,7 +41,7 @@ internal class AtomicFileVoiceCapabilityEncryptedStore(context: Context) : Voice
         return try {
             stream.use { input ->
                 val length = file.baseFile.length()
-                if (length !in 1..VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES.toLong()) {
+                if (length !in 1..maximumBytes.toLong()) {
                     throw VoiceCapabilityConsentException("Voice capability file size invalid")
                 }
                 val out = ByteArrayOutputStream(length.toInt())
@@ -44,7 +51,7 @@ internal class AtomicFileVoiceCapabilityEncryptedStore(context: Context) : Voice
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
-                    if (total > VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES) {
+                    if (total > maximumBytes) {
                         throw VoiceCapabilityConsentException("Voice capability file exceeds bound")
                     }
                     out.write(buffer, 0, read)
@@ -59,7 +66,7 @@ internal class AtomicFileVoiceCapabilityEncryptedStore(context: Context) : Voice
     }
 
     override fun write(bytes: ByteArray): Boolean {
-        if (bytes.isEmpty() || bytes.size > VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES) {
+        if (bytes.isEmpty() || bytes.size > maximumBytes) {
             throw VoiceCapabilityConsentException("Encrypted capability write size invalid")
         }
         val stream = try {

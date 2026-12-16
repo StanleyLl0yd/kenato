@@ -4,6 +4,8 @@
 - Date: 2026-10-09
 - Scope: client-only audio-call signaling design; no backend or transport endpoint changes
 
+**Current scope note (2026-12-07):** The sections below record successive isolated research/implementation stages, not the current runtime wiring. Draft #217 integrates the foreground path; see `docs/development/M5_M160_VOICE_INTEGRATION.md`. The owner-approved M5 scope freeze permits direct host ICE only, with no external STUN, TURN, new server, video or background calling. This note does not approve the wire contract, native/legal review, physical acceptance, or production activation.
+
 ## Context
 
 M4's `MessagingPlaintext` is a **text-only** record inside authenticated M3 ciphertext. The Android inbound path strictly decodes it, imports it into durable chat history, and only then ACKs. A call offer cannot be impersonated as user-visible chat text or passed directly to the existing conversation pipeline. The Go relay must see only the existing bounded M4 routing envelope and ciphertext.
@@ -27,7 +29,7 @@ This provisional schema is not sent over the network and does not implement appl
 7. **Call/key identity.** The signaling dispatcher verifies the already pinned contact and M3 session, not a claimed peer id in an untrusted frame. The receiver constructs `VoiceCallKey` from validated identities/call id only after authentication, time and replay checks. Media may start only after local acceptance and verified authenticated answer semantics.
 8. **SDP/fingerprint binding.** Offer/answer SDP and the DTLS fingerprint must be authenticated inside the same E2EE record. WebRTC must validate the negotiated peer fingerprint against the authenticated offer/answer; no unauthenticated or silently substituted fingerprint, unprotected candidate or opportunistic fallback.
 9. **Glare policy to implement and test.** When both identities call each other simultaneously, compare canonical raw pinned identity ids deterministically to elect one winning outgoing call; retire the losing local offer before processing its incoming counterpart. Neither side may start two media sessions. The #85 reducer does not currently implement this swap; it must be extended and tested separately before enabling signaling.
-10. **Connectivity limitation.** Without a new relay, direct ICE/STUN P2P may fail behind symmetric NAT/CGNAT. Do not claim universal reachability or mark M5 complete without documented physical test results and an explicit product decision about the no-TURN limitation.
+10. **Connectivity limitation.** Without a new relay or external STUN, direct host ICE P2P may fail behind symmetric NAT/CGNAT. Do not claim universal reachability or mark M5 complete without documented physical test results and an explicit product decision about the no-TURN limitation.
 
 ## Isolated durable replay journal in M5/#86
 

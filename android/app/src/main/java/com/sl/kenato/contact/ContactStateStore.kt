@@ -64,14 +64,14 @@ internal class ContactLocalState(
     private var commitUncertain = false
 
     @Synchronized
-    fun reservePublication(ownerIdentityId: ByteArray, materialHash: ByteArray): PublicationReservation {
+    fun reservePublication(ownerIdentityId: ByteArray, materialHash: ByteArray, forceRevision: Boolean = false): PublicationReservation {
         requireOwner(ownerIdentityId)
         if (materialHash.size != 32) {
             throw ContactStateException("Publication material hash is invalid")
         }
         val state = load(ownerIdentityId)
         val current = state.publication
-        if (current != null && MessageDigest.isEqual(current.materialHash, materialHash)) {
+        if (!forceRevision && current != null && MessageDigest.isEqual(current.materialHash, materialHash)) {
             return current.copy(materialHash = current.materialHash.copyOf())
         }
         val nextRevision = when {
@@ -224,6 +224,18 @@ internal class ContactLocalState(
     @Synchronized
     fun contacts(ownerIdentityId: ByteArray): List<PinnedContact> =
         load(ownerIdentityId).contacts.map(PinnedContact::copyDeep)
+
+    /** Borrow the committed M2 bytes under the authoritative owner monitor for M3 migration. */
+    @Synchronized
+    fun <T> withCommittedSnapshot(action: (ByteArray?) -> T): T {
+        requireCertainCommit()
+        val snapshot = store.read()
+        return try {
+            action(snapshot)
+        } finally {
+            snapshot?.fill(0)
+        }
+    }
 
     /** Must be called only as part of an explicit destructive local-identity recovery flow. */
     @Synchronized

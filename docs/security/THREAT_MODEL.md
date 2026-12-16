@@ -1,6 +1,6 @@
 # Kenato Threat Model
 
-Status: M0–M4.5 complete. M4 tracker #49 and issues #50–#54 are complete; M4.5/#59 finished signed Android 10/13 messaging acceptance on 2026-10-08. M5/#84 Voice Core is active, beginning with client-only deterministic call control. Media/signaling cryptographic trust assumptions still require dedicated M5 review.
+Status: M0–M4.5 complete. M4 tracker #49 and issues #50–#54 are complete; M4.5/#59 finished signed Android 10/13 messaging acceptance on 2026-10-08. M5/#84 Voice Core is active with an isolated foreground voice integration candidate in draft #217. This is not a released or physically accepted call implementation. Media/signaling cryptographic trust assumptions still require dedicated independent M5 review.
 
 This document describes what Kenato intends to protect, what the system trusts, and what it does not claim to solve.
 
@@ -78,9 +78,9 @@ M2/M3 expose no public identity or session-bootstrap search/lookup endpoint. Cre
 
 Successful creator claim deletes the invite relationship row and cascades deletion of temporary M3 reservation/init state in the same SQLite transaction that retrieves the bounded claim result. Unclaimed expired rows are removed by explicit retention cleanup at server startup and on an hourly schedule; M3 temporary rows reference the invite/reservation rows with cascading foreign keys. Session-init insertion is also transaction-guarded against a concurrent redeemer account rollover so a stale `redeemer_account_generation` cannot commit after the earlier service-layer validation.
 
-### TURN server
+### Deferred TURN server
 
-TURN is treated as an untrusted network relay. It must not require end-to-end plaintext.
+No TURN, STUN or new server is authorized for M5. A future TURN server would be treated as an untrusted network relay and must not require end-to-end plaintext. Direct-only M5 connectivity can fail behind restrictive NAT/CGNAT.
 
 ### Push providers
 
@@ -217,7 +217,7 @@ An attacker reorders, duplicates, modifies, relabels, or replays encrypted proto
 
 M3 authenticates the initial opaque pre-key frame with the redeemer's P-256 submit proof and binds it to the exact invite/session context. The responder also verifies the expected peer Curve25519 identity and the decrypted canonical control payload before accepting the inbound session.
 
-For established sessions, Kenato delegates authenticated Olm/Double Ratchet message processing, replay behavior, out-of-order skipped-key handling, and maximum message-gap behavior to exact-pinned vodozemac 0.10.0. Kenato does not expose a caller override that raises the engine's fixed skipped-key/message-gap limits. The native engine tests exercise replay/reordering and boundary behavior, while Kotlin persistence tests ensure a failed local commit does not release the newly produced ciphertext/plaintext.
+For established sessions, Kenato delegates authenticated Olm/Double Ratchet message processing, replay behavior, out-of-order skipped-key handling, and maximum message-gap behavior to exact-pinned vodozemac 0.11.2 (the reviewed security update from 0.10.0). Kenato does not expose a caller override that raises the engine's fixed skipped-key/message-gap limits. The native engine tests exercise replay/reordering and boundary behavior, while Kotlin persistence tests ensure a failed local commit does not release the newly produced ciphertext/plaintext.
 
 M4 transport is intentionally at-least-once until authenticated ACK. A sender generates a fresh 16-byte non-zero random message id. Sender, recipient, message id and expiry are duplicated inside the encrypted M4 plaintext and must match the outer `Envelope` after M3 decrypt. A mismatch fails closed before application-visible delivery or ACK. Duplicate/reconnect delivery is expected and recipients deduplicate by authenticated sender/message id after validating the encrypted context. Reordering remains permitted; correctness cannot depend on exactly-once transport or global arrival order.
 
@@ -310,7 +310,7 @@ Mitigations:
 - prekey private material persisted only as AES-256-GCM authenticated ciphertext bound to its kind, id, and public key;
 - M2 contact pins and pending invite secrets remain app-private and are covered by the existing all-domain backup/device-transfer denial;
 - M3 account/session state is app-private and covered by the same backup/device-transfer denial;
-- M3's bounded atomic application handoff journal (including M4 text and an opt-in M5 voice v2 application plaintext record) is stored as plaintext inside the app-sandboxed `noBackupFilesDir` state file, **not separately AES-GCM encrypted**; wrapped native session pickle keys do not encrypt the journal. Before activation of the draft M5 outbound stager, review the local-device threat of recoverable SDP/ICE (including network addresses) and whether Keystore encryption of committed handoff payloads is required. Neither no-backup nor the app sandbox protects against a compromised OS or an app-private file disclosure. This is explicitly not a claim of at-rest E2EE.
+- M3's bounded atomic application handoff journal retains M4 text plaintext inside the app-sandboxed `noBackupFilesDir` state file, **not separately AES-GCM encrypted**; wrapped native session pickle keys do not encrypt legacy text records. The voice-v2 boundary hardened in #187 instead seals pending voice application plaintext before the atomic commit with a fresh AES-256-GCM data key, Keystore-wrapped key and authenticated owner/contact/peer/message/direction/envelope context (ADR 0013). The isolated candidate also uses a distinct authenticated epoch state. These controls do not establish pre-import legacy freshness, managed-memory erasure, whole-state rollback resistance or protection against a compromised OS. Independent cross-layer and physical acceptance remain required. This is explicitly not a claim of at-rest E2EE.
 - every M3 native account/session snapshot uses a fresh random 32-byte pickle key, protected by a non-exportable Android Keystore AES-GCM wrapping key with context AAD;
 - temporary native JNI copies of pickle keys and application/control/decrypted plaintext are stored in zeroizing buffers and erased when those buffers leave scope, including native error paths where the backing buffer is under Kenato's control;
 - M4 ordinary text remains inside M3 ciphertext on the network/server boundary;
@@ -339,6 +339,7 @@ Kenato does not claim to provide:
 - protection against a malicious server retaining M4 ciphertext/metadata longer than the implementation's intended retention policy;
 - background/push messaging, notification preview, multi-device messaging, or voice-call behavior as part of M4 minimal messaging; those belong to later reviewed milestones;
 - guaranteed recovery of identity/history after device loss when no secure backup exists.
+- recovery of arbitrary mixed or uncertain M5 epoch state. The isolated candidate's explicit retirement completion may remove only the residual legacy file after restart, with the old wrapping key already absent and one authenticated destination epoch, matching canonical state apart from wrapping envelopes, and current owner/pin/history and native-pickle validation. No key creation/deletion, epoch selection, protected-state rewrite, legacy fallback or identity reset. This does not establish legacy pre-import freshness; signed-package activation and independent physical review remain open.
 
 These limitations must not be obscured in marketing.
 
@@ -373,7 +374,7 @@ Before the first stable public release:
 - malformed/replayed/reordered input tests exist for protocol layers that implement those semantics;
 - invite/session lifecycle and abuse limits validated;
 - completed M3 native crypto persistence, substitution, replay/reordering, JNI-boundary, and final repository-wide verification remain green as a regression baseline;
-- mailbox and TURN abuse limits validated in their milestones;
+- mailbox abuse limits validated; TURN abuse limits required only if a future separately approved milestone introduces TURN;
 - dependency and supply-chain review completed, including explicit dependency-license policy;
 - default-branch, release-tag, and CodeQL rulesets verified active;
 - release signing identity/provenance controls verified;

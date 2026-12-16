@@ -14,7 +14,7 @@ Dynamic section:
  (NEEDED) Shared library: [libc.so]
  (SONAME) Library soname: [libjingle_peerconnection_so.so]
  (FLAGS) BIND_NOW
-Symbol table:
+Symbol table '.dynsym' contains 3 entries:
  22: 0 5 FUNC GLOBAL DEFAULT 15 JNI_OnLoad
  23: 0 5 FUNC GLOBAL DEFAULT 15 Java_org_webrtc_PeerConnection_nativeCreate
  24: 0 5 FUNC GLOBAL DEFAULT 15 Java_org_webrtc_DataChannel_nativeSend
@@ -42,6 +42,9 @@ class NativeResearchTests(unittest.TestCase):
     def test_readelf_parses_hardening_symbols_and_markers(self):
         def reader(args, **kw):
             self.assertEqual("readelf", args[0])
+            self.assertIn("--dyn-syms", args)
+            self.assertNotIn("-s", args)
+            self.assertEqual("C", kw["env"]["LC_ALL"])
             self.assertFalse(kw["check"])
             return type("Process", (), {"returncode": 0, "stdout": READELF})()
         out = native.scan_elf(sample("arm64-v8a"), "arm64-v8a", runner=reader)
@@ -55,6 +58,32 @@ class NativeResearchTests(unittest.TestCase):
         self.assertEqual(1, out["binary_marker_counts_NOT_reachability"]["vp9_packetizer_type_name"])
         self.assertFalse(out["native_code_executed"])
         self.assertFalse(out["cve_exploitability_established"])
+
+    def test_symbol_presence_is_not_a_defined_dynamic_function_export(self):
+        output = b"""Symbol table '.dynsym' contains 7 entries:
+ 1: 0 0 FUNC GLOBAL DEFAULT UND JNI_OnLoad
+ 2: 0 0 NOTYPE GLOBAL DEFAULT UND Java_org_webrtc_DataChannel_imported
+ 3: 0 5 FUNC LOCAL DEFAULT 15 Java_org_webrtc_PeerConnection_local
+ 4: 0 5 FUNC GLOBAL HIDDEN 15 Java_org_webrtc_PeerConnection_hidden
+ 5: 0 5 OBJECT GLOBAL DEFAULT 15 Java_org_webrtc_DataChannel_object
+ 6: 0 5 FUNC WEAK PROTECTED 15 Java_org_webrtc_PeerConnection_exported@@VERSION_1
+ 7: 0 5 FUNC GLOBAL DEFAULT 15 Java_org_webrtc_DataChannel_old@VERSION_0
+"""
+        result = native.scan_elf(sample("arm64-v8a"), "arm64-v8a", runner=lambda *a, **k:
+                                 type("Process", (), {"returncode": 0, "stdout": output})())
+        self.assertFalse(result["jni_onload_exported"])
+        self.assertEqual(1, result["jni_export_count"])
+        self.assertEqual(1, result["jni_peer_connection_exports"])
+        self.assertEqual(0, result["jni_data_channel_exports"])
+
+    def test_stack_execute_flag_is_not_limited_to_rwe(self):
+        for flags, expected in ((b"R E", True), (b"RWE", True),
+                                (b"RW", False), (b"?", None)):
+            with self.subTest(flags=flags):
+                output = b"GNU_STACK 0x0 0x0 0x0 0x0 0x0 " + flags + b" 0x10\n"
+                result = native.scan_elf(sample("arm64-v8a"), "arm64-v8a", runner=lambda *a, **k:
+                                         type("Process", (), {"returncode": 0, "stdout": output})())
+                self.assertIs(expected, result["gnu_stack_executable"])
 
     def test_failed_readelf_is_not_success(self):
         def fail(*args, **kwargs):

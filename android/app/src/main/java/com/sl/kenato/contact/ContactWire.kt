@@ -5,7 +5,7 @@ import java.io.ByteArrayOutputStream
 private const val MAX_PROTOBUF_FIELD_NUMBER = 536_870_911
 
 internal data class PublishIdentityWireResponse(val acceptedRevision: Long)
-internal data class CreateInviteWireResponse(val expiresAtEpochSeconds: Long)
+internal data class CreateInviteWireResponse(val expiresAtEpochSeconds: Long, val creationRevision: Long)
 internal data class RedeemInviteWireResponse(
     val creatorBundle: M2PublicIdentityBundle,
     val redeemedAtEpochSeconds: Long,
@@ -39,26 +39,36 @@ internal object ContactWire {
         return PublishIdentityWireResponse(accepted)
     }
 
-    fun encodeCreateInviteRequest(invite: M2InviteDescriptor): ByteArray = message {
-        uint(1, CONTACT_PROTOCOL_VERSION.toLong())
-        bytes(2, encodeInvite(invite))
+    fun encodeCreateInviteRequest(invite: M2InviteDescriptor, revision: Long, signature: ByteArray): ByteArray {
+        if (revision <= 0) throw ContactProtocolException("Invite creation revision is invalid")
+        requireBoundedWireSignature(signature)
+        return message {
+            uint(1, CONTACT_PROTOCOL_VERSION.toLong())
+            bytes(2, encodeInvite(invite))
+            uint(3, revision)
+            bytes(4, signature)
+        }
     }
 
     fun decodeCreateInviteResponse(data: ByteArray): CreateInviteWireResponse {
         val reader = ProtoReader(data)
         var protocolVersion: Long? = null
         var expiresAt: Long? = null
+        var revision: Long? = null
         reader.fields { number, wireType ->
             when (number) {
                 1 -> protocolVersion = unique(protocolVersion, reader.readUInt(wireType), "protocol version")
                 2 -> expiresAt = unique(expiresAt, reader.readUInt(wireType), "invite expiry")
+                3 -> revision = unique(revision, reader.readUInt(wireType), "creation revision")
                 else -> reader.skip(wireType)
             }
         }
         requireProtocolVersion(protocolVersion)
         val expiry = expiresAt ?: throw ContactProtocolException("Invite expiry is missing")
         if (expiry <= 0) throw ContactProtocolException("Invite expiry is invalid")
-        return CreateInviteWireResponse(expiry)
+        val accepted = revision ?: throw ContactProtocolException("Invite creation revision is missing")
+        if (accepted <= 0) throw ContactProtocolException("Invite creation revision is invalid")
+        return CreateInviteWireResponse(expiry, accepted)
     }
 
     fun encodeRedeemInviteRequest(

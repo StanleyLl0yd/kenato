@@ -1,6 +1,18 @@
 # Kenato Roadmap
 
-Kenato is developed milestone-first. Scope expands only after the applicable milestone's exit criteria are satisfied. After M5 exits, the owner-approved video and text workstreams below may proceed in parallel; shared prerequisites and release gates still apply.
+Kenato is developed product-first, with milestone exit criteria preserving security and scope. Prioritize usable releases, existing component integration and actual user scenarios over research volume. After M5 exits, the owner-approved video and text workstreams below may proceed in parallel; shared prerequisites and release gates still apply.
+
+## Release path (owner direction 2026-12-04)
+
+| Target (indicative) | Product outcome |
+|---|---|
+| v0.0.5 / M5 | Verified foreground one-to-one Opus voice on ARM64, existing E2EE messaging, closed physical cohort, direct P2P limitations |
+| v0.1.0 / M6 | Mobile incoming calls, background/lock-screen lifecycle, notifications and audio routing |
+| v0.2.0 / M7 | Reviewed STUN/TURN decision, reliable network traversal and recovery |
+| v0.5.0 / M8–M10 | Wider device cohort, quality, battery, UX, install/update, security and release preparation |
+| v1.0.0 / M11 | Verified signed Android release, reviewed deployment and RuStore readiness |
+
+Targets are indicative, not a change to immutable numeric release conventions. M6 and later feature work remain deferred until M5 exits. The indicative release allocation is subject to the owner-approved post-M5 parallel video and text plan below; Google Play and iOS follow separately. No new server, TURN or implicit STUN for M5.
 
 ## M0 — Foundation
 
@@ -107,12 +119,13 @@ Exit: `0.0.1` remains the immutable signed baseline; the acceptance-capable nume
 
 Status: **Active** (2026-10-09; tracker #84). **Delivery scope frozen 2026-11-10:** one verified, consented, end-to-end encrypted, one-to-one **audio** call between two physical Android phones. Focus on integrating existing components into an auditable call path, not expanding independent research prototypes. This does not relax the exact-native/vendor, cryptographic, storage-continuity, licensing, or physical-release gates (#88, #116, #87).
 
+- Active integration path: #217 and #228, Kenato-controlled upstream M160 ARM64 AAR SHA-256 `f0d73775635533d55644e2ff9d5d21162f2d61f18717756a6ab5436339c0235e`. Owner decision 2026-12-16: build and verify the corrected source on public GitHub Actions without production signing credentials or publishing unadmitted binaries. Retain #172 as historical evidence; complete material native/security/license risks and admission before installation or release.
 - Android single-owner, durable encrypted signaling/ACK/effect admission, explicit M2-pinned identity and single-use voice-v2 consent;
 - audio-only WebRTC + Opus; one exact-keyed PeerConnection, explicit microphone permission and deterministic teardown;
 - **direct P2P ICE only** for M5: no Kenato TURN/coturn/server component and no implicit third-party STUN service. STUN is a separate privacy/architecture decision. Without a relay, CGNAT/restrictive NAT failures are an accepted, user-visible limitation, not a reason for a plaintext downgrade;
 - deterministic call state machine and failure handling; no M6 notifications, background-call feature set, or video implementation;
 - documented evidence-based review of the exact ARM64 WebRTC binary/source/security/license posture under the single-maintainer review policy in `AGENTS.md`, and real-device JNI/audio checks. Preserve **future video-capable vendor APIs** as a selection constraint; **building a camera/video proof of concept is not an M5 acceptance test**;
-- final exact-head/exact-main CI and repository-wide security review, followed by documented P01-P24 physical acceptance. No unapproved voice APK or modification of signed `v0.0.4`.
+- final exact-head/exact-main CI and repository-wide security review, followed by documented P01–P24 acceptance in Kenato under the proportionate physical acceptance policy in `AGENTS.md`. The separate 19-case offline storage-probe device campaign is optional diagnostics; retain automated tests/CI and all substantive invariants. No unapproved voice APK or modification of signed `v0.0.4`.
 
 Exit: #116 actual Android call path, #88 permitted media adapter, and #87 two-phone security/physical acceptance all pass; separately verify #91 deployed OCI backend. Keep M5 OPEN until then, and M6 closed. The former generic roadmap's coturn fallback is explicitly deferred, not silently implemented. See `docs/development/M5_CALL_STATE.md` and `docs/security/M5_PHYSICAL_ACCEPTANCE_PROTOCOL.md`.
 

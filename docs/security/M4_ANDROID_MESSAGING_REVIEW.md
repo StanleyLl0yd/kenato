@@ -68,7 +68,7 @@ The M3 session handoff journal is independently bounded to 64 entries / 4 MiB, w
 
 ## Authenticated WSS lifecycle
 
-Android uses the exact-pinned OkHttp `5.5.0` dependency for the M4 WebSocket adapter. `OkHttpMessagingSocketFactory` owns its dedicated client instead of accepting an externally configured/shared client. HTTP redirects and HTTPS↔HTTP redirects are explicitly disabled, so a server response cannot move the reviewed `wss://host[:port]/v1/messaging/ws` handshake to another origin. The client adds no logging interceptor, custom trust manager, hostname override or alternate TLS stack; certificate and hostname validation remain OkHttp/platform defaults.
+Android originally used the exact-pinned OkHttp `5.5.0` dependency (now upgraded to `5.5.1`, see the update below) for the M4 WebSocket adapter. `OkHttpMessagingSocketFactory` owns its dedicated client instead of accepting an externally configured/shared client. HTTP redirects and HTTPS↔HTTP redirects are explicitly disabled, so a server response cannot move the reviewed `wss://host[:port]/v1/messaging/ws` handshake to another origin. The client adds no logging interceptor, custom trust manager, hostname override or alternate TLS stack; certificate and hostname validation remain OkHttp/platform defaults.
 
 A service origin must be a bare HTTPS origin and the coordinator derives the exact `wss://host[:port]/v1/messaging/ws` endpoint. Application frames are binary only and bounded by the shared 100 KiB wire-frame limit. Text frames fail closed. One coordinator owns at most one active socket.
 
@@ -143,7 +143,7 @@ The completed #53 implementation evidence revalidated by #54 includes:
 - `scripts/verify_m4_android_messaging.py` must remain part of repository `make test`;
 - all protected-branch exact-head checks must be green.
 
-Issue #54 final repository-wide M4 end-to-end/security verification is complete. M4 closure is verified; #59/M4.5 is the next permitted work. M5 calling is not part of this review and remains blocked until #59 completes.
+Issue #54 final repository-wide M4 end-to-end/security verification is complete. M4 closure is verified; at that closure #59/M4.5 is the next permitted work. #59 subsequently completed signed v0.0.4 Android 10/13 acceptance on 2026-10-08. M5 calling is not part of this historical review.
 
 ## OkHttp TLS certificate blocklist update — 2026-11-03 research note
 
@@ -157,5 +157,6 @@ no custom trust manager/hostname verifier and no WebSocket redirects remain.
 
 This policy check and passing CI do **not** establish real AOSP device TLS
 behavior, eliminate other trust-store vulnerabilities or approve M5 WebRTC.
-Dependabot #169 remains an unmerged dependency update until reviewed exact-head
-CI/security; protected main, server and release baseline unchanged.
+Dependabot #169 was subsequently merged at `5544c168469b7d91b6d75a222a92ae75890eb415`.
+The current source version catalog pins 5.5.1. This does not change the immutable
+v0.0.4 release or establish physical AOSP TLS acceptance for a new package.

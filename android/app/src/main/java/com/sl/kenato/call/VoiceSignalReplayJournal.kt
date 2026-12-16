@@ -141,7 +141,7 @@ internal class VoiceSignalReplayJournal(private val store: VoiceSignalReplayStor
         val encoded = VoiceSignalReplayStateCodec.encode(
             VoiceSignalReplayState(ownerIdentityId.copyOf(), retained + record),
         )
-        if (!store.write(encoded)) {
+        if (!store.write(encoded) || store.read()?.contentEquals(encoded) != true) {
             throw VoiceSignalReplayException("Voice replay journal did not persist")
         }
         if (oldOffer) VoiceSignalReplayDecision.SUPPRESSED_REUSED_CALL_ID
@@ -340,10 +340,10 @@ internal class VoiceSignalReplayJournal(private val store: VoiceSignalReplayStor
                 dispatchClaimed = true,
             ) else it
         }
-        if (!store.write(VoiceSignalReplayStateCodec.encode(
-                VoiceSignalReplayState(ownerIdentityId.copyOf(), updated),
-            ))
-        ) {
+        val encoded = VoiceSignalReplayStateCodec.encode(
+            VoiceSignalReplayState(ownerIdentityId.copyOf(), updated),
+        )
+        if (!store.write(encoded) || store.read()?.contentEquals(encoded) != true) {
             throw VoiceSignalReplayException("Voice effect claim was not durably written")
         }
         true

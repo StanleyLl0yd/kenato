@@ -54,6 +54,18 @@ class ContactRepositoryTest {
     }
 
     @Test
+    fun inviteCreationAdvancesExistingPublicationRevision() {
+        val server = TestContactServer()
+        val repository = repository(TestContactIdentityProvider(), ContactLocalState(TestContactStateStore()), server)
+        assertEquals(1L, repository.publishIdentity().publicationRevision)
+        repository.createInvite()
+        assertEquals(2L, repository.publishIdentity().publicationRevision)
+        repository.createInvite()
+        assertEquals(3L, repository.publishIdentity().publicationRevision)
+        assertEquals(2, repository.pendingInvites().size)
+    }
+
+    @Test
     fun unexpectedAcceptedPublicationRevisionFailsClosed() {
         val server = TestContactServer().apply { acceptedRevisionDelta = 1 }
         val repository = repository(
@@ -175,10 +187,12 @@ private class TestContactServer : ContactTransport {
         return bundle.publicationRevision + acceptedRevisionDelta
     }
 
-    override fun createInvite(invite: M2InviteDescriptor): Long {
+    override fun createInvite(invite: M2InviteDescriptor, revision: Long, creationSignature: ByteArray): Long {
         val creator = publications.firstOrNull { it.identityId.contentEquals(invite.creatorIdentityId) }
             ?: throw AssertionError("Creator must be published before invite creation")
         ContactCrypto.verifyInvite(invite, creator.identityPublicKey)
+        assertEquals(creator.publicationRevision, revision)
+        ContactCrypto.verifyInviteCreation(invite, revision, creationSignature, creator.identityPublicKey)
         this.invite = invite.copy(
             creatorIdentityId = invite.creatorIdentityId.copyOf(),
             token = invite.token.copyOf(),

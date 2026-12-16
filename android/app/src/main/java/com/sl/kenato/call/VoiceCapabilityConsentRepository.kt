@@ -356,7 +356,7 @@ internal class DurableVoiceCapabilityConsentRepository(
         }
         if (encrypted.isEmpty() ||
             encrypted.size > VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES ||
-            !store.write(encrypted)
+            !store.write(encrypted) || store.read()?.contentEquals(encrypted) != true
         ) {
             throw VoiceCapabilityConsentException("Capability consent state not durably stored")
         }

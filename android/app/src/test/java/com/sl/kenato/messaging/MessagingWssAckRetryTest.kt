@@ -123,6 +123,122 @@ class MessagingWssAckRetryTest {
         assertTrue(fixture.scheduler.pendingDelays().isEmpty())
     }
 
+    @Test
+    fun fullCorrelationEpochRotatesBeforeNewLiveDeliveryAndRecoversOnNewSocket() {
+        val fixture = Fixture()
+        val limit = MessagingWssCoordinator.MAX_RECOVERABLE_ACKS
+        val first = ackRange(1, limit)
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), first)
+        val socket = fixture.authenticate()
+        val retained = ackRange(limit + 1, limit)
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), retained)
+        fixture.coordinator.flushDurableWork()
+        assertEquals(1 + MessagingWssCoordinator.MAX_ACK_CORRELATION_KEYS, socket.sent.size)
+
+        // Old correlation is still meaningful even when the current recovery plan no longer retains it.
+        socket.serverFrame(MessagingServerFrame(
+            error = MessagingWireError(MESSAGING_ERROR_RETRY_LATER, first.first().messageId),
+        ))
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+        assertFalse(socket.cancelled)
+
+        var delivered = 0
+        fixture.inbound.onDelivery = { delivered++ }
+        val newDelivery = inboundEnvelope().copy(messageId = indexedMessageId(2 * limit + 1))
+        socket.serverFrame(MessagingServerFrame(delivery = newDelivery))
+        assertEquals(0, delivered)
+        assertTrue(socket.cancelled)
+        assertEquals(MessagingWssState.RETRY_WAIT, fixture.coordinator.currentState())
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+
+        fixture.scheduler.runNext()
+        val replacement = fixture.authenticate()
+        assertEquals(2, fixture.sockets.created.size)
+        assertEquals(1 + retained.size, replacement.sent.size)
+        assertArrayEquals(retained.first().messageId, MessagingWire.decodeClientFrame(replacement.sent[1]).ack!!.messageId)
+        socket.serverFrame(MessagingServerFrame(error = MessagingWireError(MESSAGING_ERROR_RETRY_LATER, MESSAGE_ID)))
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+
+        replacement.serverFrame(MessagingServerFrame(delivery = newDelivery))
+        assertEquals(1, delivered)
+        assertArrayEquals(newDelivery.messageId, MessagingWire.decodeClientFrame(replacement.sent.last()).ack!!.messageId)
+    }
+
+    @Test
+    fun recoveryRotationReplaysCompleteCurrentPlanWithoutEvictingCorrelation() {
+        val fixture = Fixture()
+        val limit = MessagingWssCoordinator.MAX_RECOVERABLE_ACKS
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), ackRange(1, limit))
+        val socket = fixture.authenticate()
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), ackRange(limit + 1, limit - 1))
+        fixture.coordinator.flushDurableWork()
+        val retained = ackRange(2 * limit, 2)
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), retained)
+        fixture.coordinator.flushDurableWork()
+
+        assertEquals(1 + MessagingWssCoordinator.MAX_ACK_CORRELATION_KEYS, socket.sent.size)
+        assertTrue(socket.cancelled)
+        assertEquals(MessagingWssState.RETRY_WAIT, fixture.coordinator.currentState())
+        fixture.scheduler.runNext()
+        val replacement = fixture.authenticate()
+        assertEquals(3, replacement.sent.size)
+        retained.forEachIndexed { index, ack ->
+            assertArrayEquals(ack.messageId, MessagingWire.decodeClientFrame(replacement.sent[index + 1]).ack!!.messageId)
+        }
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertFalse(replacement.cancelled)
+    }
+
+    @Test
+    fun rotationWithUnacceptedOutboundPreservesDurableRetryBudgetAndCiphertext() {
+        val fixture = Fixture()
+        val limit = MessagingWssCoordinator.MAX_RECOVERABLE_ACKS
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), ackRange(1, limit))
+        val socket = fixture.authenticate()
+        val outbound = MessagingEnvelope(
+            senderIdentityId = OWNER.copyOf(),
+            recipientIdentityId = PEER.copyOf(),
+            messageId = MESSAGE_ID.copyOf(),
+            ciphertext = byteArrayOf(5, 6, 7),
+            expiresAtEpochSeconds = 200,
+        )
+        val durable = MessagingRecoveredSend(
+            PEER.copyOf(), MESSAGE_ID.copyOf(), MessagingWire.encodeEnvelope(outbound),
+        )
+        fixture.recovery.plan = MessagingRecoveryPlan(listOf(durable), ackRange(limit + 1, limit))
+        fixture.coordinator.flushDurableWork()
+
+        val newDelivery = inboundEnvelope().copy(messageId = indexedMessageId(2 * limit + 1))
+        socket.serverFrame(MessagingServerFrame(delivery = newDelivery))
+        assertTrue(socket.cancelled)
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+
+        fixture.scheduler.runNext()
+        val replacement = fixture.authenticate()
+        val replay = MessagingWire.decodeClientFrame(replacement.sent[1]).send!!
+        assertArrayEquals(MessagingWire.encodeEnvelope(outbound), MessagingWire.encodeEnvelope(replay))
+
+        replacement.serverFrame(MessagingServerFrame(
+            error = MessagingWireError(MESSAGING_ERROR_RETRY_LATER, MESSAGE_ID.copyOf()),
+        ))
+        assertTrue(replacement.cancelled)
+        assertEquals(listOf(2_000L), fixture.scheduler.pendingDelays())
+    }
+
+    @Test
+    fun oversizedRecoveryPlanFailsBeforeDispatch() {
+        val fixture = Fixture()
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            emptyList(), ackRange(1, MessagingWssCoordinator.MAX_RECOVERABLE_ACKS + 1),
+        )
+        val socket = fixture.authenticate()
+
+        assertEquals(1, socket.sent.size)
+        assertTrue(socket.cancelled)
+        assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+        assertTrue(fixture.scheduler.pendingDelays().isEmpty())
+    }
+
     private class Fixture {
         val sockets = FakeSocketFactory()
         val recovery = FakeRecovery()
@@ -259,6 +375,17 @@ class MessagingWssAckRetryTest {
         private val PEER = ByteArray(MESSAGING_IDENTITY_BYTES) { 0x22 }
         private val MESSAGE_ID = ByteArray(MESSAGING_MESSAGE_ID_BYTES) { 0x33 }
         private val CHALLENGE = ByteArray(MESSAGING_AUTH_CHALLENGE_BYTES) { 0x44 }
+
+        private fun indexedMessageId(index: Int): ByteArray =
+            ByteArray(MESSAGING_MESSAGE_ID_BYTES).also {
+                it[0] = (index ushr 24).toByte()
+                it[1] = (index ushr 16).toByte()
+                it[2] = (index ushr 8).toByte()
+                it[3] = index.toByte()
+            }
+
+        private fun ackRange(first: Int, count: Int): List<MessagingRecoveredAck> =
+            List(count) { MessagingRecoveredAck(PEER.copyOf(), indexedMessageId(first + it)) }
 
         private fun inboundEnvelope(): MessagingEnvelope = MessagingEnvelope(
             senderIdentityId = PEER.copyOf(),

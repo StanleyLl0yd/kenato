@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	sqliteSchemaVersion    = 2
-	setSQLiteSchemaVersion = "PRAGMA user_version = 2"
+	sqliteSchemaVersion    = 3
+	setSQLiteSchemaVersion = "PRAGMA user_version = 3"
 )
 
 const sqliteSchema = `
@@ -148,16 +148,44 @@ func (s *SQLiteStore) initialize(ctx context.Context) error {
 	if version < 0 || version > sqliteSchemaVersion {
 		return fmt.Errorf("unsupported sqlite schema version %d", version)
 	}
-	if _, err := s.db.ExecContext(ctx, sqliteSchema); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin schema migration: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, sqliteSchema); err != nil {
 		return fmt.Errorf("initialize sqlite schema: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, sessionSQLiteSchema); err != nil {
+	if _, err := tx.ExecContext(ctx, sessionSQLiteSchema); err != nil {
 		return fmt.Errorf("initialize session sqlite schema: %w", err)
 	}
-	if version < sqliteSchemaVersion {
-		if _, err := s.db.ExecContext(ctx, setSQLiteSchemaVersion); err != nil {
-			return fmt.Errorf("set sqlite schema version: %w", err)
+	if version < 3 {
+		for _, statement := range []string{
+			"ALTER TABLE identities ADD COLUMN invite_creation_revision INTEGER NOT NULL DEFAULT 0 CHECK(invite_creation_revision >= 0 AND invite_creation_revision <= publication_revision)",
+			"ALTER TABLE invites ADD COLUMN creation_revision INTEGER NOT NULL DEFAULT 0 CHECK(creation_revision >= 0)",
+			"UPDATE identities SET invite_creation_revision = publication_revision",
+			setSQLiteSchemaVersion,
+		} {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return fmt.Errorf("migrate contact schema: %w", err)
+			}
 		}
+	}
+	var invalid int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM identities WHERE invite_creation_revision < 0 OR invite_creation_revision > publication_revision").Scan(&invalid); err != nil {
+		return fmt.Errorf("verify identity creation revision schema: %w", err)
+	}
+	if invalid != 0 {
+		return errors.New("invalid identity creation revision state")
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM invites WHERE creation_revision < 0").Scan(&invalid); err != nil {
+		return fmt.Errorf("verify invite creation revision schema: %w", err)
+	}
+	if invalid != 0 {
+		return errors.New("invalid invite creation revision state")
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit schema migration: %w", err)
 	}
 
 	var journalMode string
@@ -218,10 +246,11 @@ func (s *SQLiteStore) CreateInvite(
 	ctx context.Context,
 	tokenHash [sha256.Size]byte,
 	creatorIdentityID []byte,
+	creationRevision uint64,
 	createdAt int64,
 	expiresAt int64,
 ) (int64, error) {
-	if len(creatorIdentityID) != IdentityIDBytes || createdAt < 0 || expiresAt-createdAt != int64(InviteLifetime/time.Second) {
+	if len(creatorIdentityID) != IdentityIDBytes || creationRevision == 0 || creationRevision > math.MaxInt64 || createdAt < 0 || createdAt > math.MaxInt64-int64(InviteLifetime/time.Second) || expiresAt != createdAt+int64(InviteLifetime/time.Second) {
 		return 0, ErrInvalidInvite
 	}
 	s.writeMu.Lock()
@@ -240,13 +269,14 @@ func (s *SQLiteStore) CreateInvite(
 	var existingCreator []byte
 	var existingExpiry int64
 	var existingRedeemed sql.NullInt64
+	var existingRevision int64
 	err = tx.QueryRowContext(ctx,
-		"SELECT creator_identity_id, expires_at, redeemed_at FROM invites WHERE token_hash = ?",
+		"SELECT creator_identity_id, expires_at, redeemed_at, creation_revision FROM invites WHERE token_hash = ?",
 		tokenHash[:],
-	).Scan(&existingCreator, &existingExpiry, &existingRedeemed)
+	).Scan(&existingCreator, &existingExpiry, &existingRedeemed, &existingRevision)
 	switch {
 	case err == nil:
-		if !bytes.Equal(existingCreator, creatorIdentityID) {
+		if !bytes.Equal(existingCreator, creatorIdentityID) || existingRevision != int64(creationRevision) {
 			return 0, ErrInvalidInvite
 		}
 		if existingRedeemed.Valid {
@@ -286,9 +316,23 @@ func (s *SQLiteStore) CreateInvite(
 		return 0, ErrCapacity
 	}
 
+	result, err := tx.ExecContext(ctx, `
+UPDATE identities SET invite_creation_revision = ?
+WHERE identity_id = ? AND publication_revision = ? AND invite_creation_revision < ?`,
+		int64(creationRevision), creatorIdentityID, int64(creationRevision), int64(creationRevision))
+	if err != nil {
+		return 0, fmt.Errorf("consume invite creation revision: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("check invite creation revision: %w", err)
+	}
+	if rows != 1 {
+		return 0, ErrInvalidInvite
+	}
 	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO invites(token_hash, creator_identity_id, created_at, expires_at) VALUES(?, ?, ?, ?)",
-		tokenHash[:], creatorIdentityID, createdAt, expiresAt,
+		"INSERT INTO invites(token_hash, creator_identity_id, created_at, expires_at, creation_revision) VALUES(?, ?, ?, ?, ?)",
+		tokenHash[:], creatorIdentityID, createdAt, expiresAt, int64(creationRevision),
 	); err != nil {
 		return 0, fmt.Errorf("insert invite: %w", err)
 	}

@@ -49,10 +49,14 @@ def audit(build_dir: Path, max_major: int = 61) -> tuple[int, int]:
             count += 1
         for path in root.rglob("*.jar"):
             with zipfile.ZipFile(path) as archive:
-                for name in archive.namelist():
+                archive_names: set[str] = set()
+                for member in archive.infolist():
+                    name = member.filename
                     if not (name.startswith(PREFIX) and name.endswith(".class")):
                         continue
-                    member = archive.getinfo(name)
+                    if name in archive_names:
+                        raise TargetAuditError(f"{name}: duplicate generated class in JAR")
+                    archive_names.add(name)
                     if member.file_size > 16 * 1024 * 1024:
                         raise TargetAuditError(f"{name}: oversized generated class")
                     check_classfile(name, archive.read(member)[:8], max_major)

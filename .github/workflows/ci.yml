@@ -16,7 +16,7 @@ jobs:
   android:
     name: Android
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 350
     permissions:
       contents: read
     steps:
@@ -81,6 +81,24 @@ jobs:
           cargo +1.96.0 build --locked --release
           git diff --exit-code -- Cargo.lock src/lib.rs
 
+      - name: Report locked Rust dependency license declarations
+        run: |
+          set -euo pipefail
+          for manifest in native/session-engine/Cargo.toml native/session-jni/Cargo.toml; do
+            echo "Manifest: $manifest"
+            cargo +1.96.0 metadata --locked --format-version 1 --manifest-path "$manifest" |
+              python3 scripts/report_dependency_licenses.py rust
+          done
+
+      - name: Report target-specific native normal dependency graphs
+        run: |
+          set -euo pipefail
+          for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+            echo "Target: $target (normal edges, not proof of linked membership)"
+            cargo +1.96.0 tree --locked --manifest-path native/session-jni/Cargo.toml \
+              --target "$target" --edges normal --prefix none | sort -u
+          done
+
       - name: Verify repository security baseline
         run: |
           python3 scripts/verify_security_baseline.py
@@ -90,6 +108,9 @@ jobs:
 
       - name: Verify Gradle Wrapper JAR
         run: echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
+
+      - name: Build exact controlled WebRTC ARM64
+        uses: ./.github/actions/build-controlled-webrtc
 
       - name: Set up JDK 25
         uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
@@ -139,6 +160,63 @@ jobs:
           :android:app:assembleDebug
           :android:app:assembleRelease
           :android:app:bundleRelease
+
+      - name: Verify native Rust notices in default Android packages
+        run: |
+          python3 scripts/verify_native_notices.py \
+            android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt \
+            android/app/build/outputs/apk/debug/app-debug.apk \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Verify Android runtime notices in default packages
+        run: |
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/debug/kenato/licenses/android/NOTICE.txt \
+            android/app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/release/kenato/licenses/android/NOTICE.txt \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Report default Android runtime dependency licenses
+        run: |
+          ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
+            -PkenatoLicenseConfiguration=releaseRuntimeClasspath :android:app:kenatoReportRuntimeLicenses
+
+      - name: Compile isolated M5 storage lease probe (do not install or publish)
+        run: |
+          ./gradlew --no-daemon --stacktrace -PkenatoM5StorageProbe=true :android:app:assembleM5StorageProbe
+          apk=android/app/build/outputs/apk/m5StorageProbe/app-m5StorageProbe.apk
+          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          test -f "$apk"
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.sl.kenato.m5storageprobe'"
+          "$aapt" dump permissions "$apk" > /tmp/kenato-storage-probe-permissions.txt
+          if grep -E 'android\.permission\.(INTERNET|RECORD_AUDIO|FOREGROUND_SERVICE_MICROPHONE)' /tmp/kenato-storage-probe-permissions.txt; then
+            exit 1
+          fi
+
+      - name: Compile Kenato foreground M160 voice integration
+        run: |
+          set -euo pipefail
+          aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-ndk.aar"
+          apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
+          trap 'rm -f -- "$aar" "$apk"' EXIT
+          python3 scripts/verify_controlled_m160_candidate.py "$aar"
+          ./gradlew --no-daemon --stacktrace "-PkenatoM160Aar=$aar" \
+            :android:app:assembleM160Voice :android:app:lintM160Voice
+          ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
+            "-PkenatoM160Aar=$aar" -PkenatoLicenseConfiguration=m160VoiceRuntimeClasspath \
+            :android:app:kenatoReportRuntimeLicenses
+          python3 scripts/verify_controlled_m160_candidate.py "$aar" \
+            --candidate "$apk" --baseline android/app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          python3 scripts/verify_native_notices.py \
+            android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt "$apk"
+          python3 scripts/verify_native_notices.py --android \
+            android/app/build/generated/runtimeNotices/m160Voice/kenato/licenses/android/NOTICE.txt "$apk"
+          sha256sum "$apk"
+          echo "COMPILE_ONLY_PASS; no native, installation or release approval."
 
       - name: Guard Android Java17 bytecode after JDK25 build
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61

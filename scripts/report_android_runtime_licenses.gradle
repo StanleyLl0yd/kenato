@@ -1,0 +1,43 @@
+import groovy.json.JsonOutput
+import groovy.xml.XmlSlurper
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
+
+// Observation-only: report the actual selected runtime graph and POM declarations.
+// Missing POMs/licenses are OPEN, not evidence that distribution is permitted.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.findProject(':android:app')
+    app.tasks.register('kenatoReportRuntimeLicenses') {
+        doLast {
+            def name = app.providers.gradleProperty('kenatoLicenseConfiguration').get()
+            def configuration = app.configurations.getByName(name)
+            def ids = configuration.incoming.resolutionResult.allComponents.collect { it.id }
+                .findAll { it instanceof ModuleComponentIdentifier }
+                .unique().sort { it.displayName }
+            def selected = configuration.incoming.artifacts.artifacts
+                .collect { it.id.componentIdentifier }.toSet()
+            def query = app.dependencies.createArtifactResolutionQuery()
+                .forComponents(ids).withArtifacts(MavenModule, MavenPomArtifact).execute()
+            def resolved = query.resolvedComponents.collectEntries { [(it.id): it] }
+            println("Android runtime license inventory (" + name + "): " + ids.size() + " modules")
+            ids.each { id ->
+                def component = resolved[id]
+                def poms = component == null ? [] : component.getArtifacts(MavenPomArtifact)
+                    .findAll { it instanceof ResolvedArtifactResult }
+                def licenses = []
+                if (poms.size() == 1) {
+                    def pom = new XmlSlurper(false, false, false).parse(poms.first().file)
+                    licenses = pom.licenses.license.collect {
+                        [name: it.name.text(), url: it.url.text()]
+                    }
+                }
+                println(JsonOutput.toJson([module: id.displayName, hasSelectedArtifact: selected.contains(id),
+                    pomPresent: poms.size() == 1, licenses: licenses,
+                    status: licenses.isEmpty() ? 'OPEN: no direct POM declaration' : 'DECLARED']))
+            }
+            println('Local AAR and native contents are assessed separately; legal acceptance remains OPEN')
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package com.sl.kenato.messaging
 
+import com.sl.kenato.call.VoiceSemanticEventStateCodec
 import com.sl.kenato.diagnostics.M45DiagnosticEvent
 import com.sl.kenato.identity.LocalIdentityRepository
 import java.io.IOException
@@ -110,8 +111,22 @@ internal class DurableMessagingRecoveryDriver(
  * decrypted inner-context validation. They may return an ACK only after the exact delivery is
  * already represented durably in authenticated local history.
  */
+/** Internal-only metadata from authenticated M3, never a relay claim or wire field. */
+internal data class MessagingInboundAckOutcome(
+    val ack: MessagingDeliveryAck,
+    val voiceExpiresAtEpochSeconds: Long? = null,
+)
+
 internal fun interface MessagingInboundDeliveryHandler {
     fun handle(envelope: MessagingEnvelope, receivedAtEpochSeconds: Long): MessagingDeliveryAck?
+
+    /** The default M4 text path preserves its existing ACK semantics. */
+    fun handleWithAckExpiry(
+        envelope: MessagingEnvelope,
+        receivedAtEpochSeconds: Long,
+    ): MessagingInboundAckOutcome? = handle(envelope, receivedAtEpochSeconds)?.let {
+        MessagingInboundAckOutcome(it)
+    }
 }
 
 internal interface MessagingScheduledTask {
@@ -185,6 +200,9 @@ internal class MessagingWssCoordinator(
     private var authenticationTimeout: MessagingScheduledTask? = null
     private var sendAcceptanceTimeout: MessagingScheduledTask? = null
     private var ackRetryTask: MessagingScheduledTask? = null
+    private var reconnectTicket: Any? = null
+    private var sendAcceptanceTicket: Any? = null
+    private var ackRetryTicket: Any? = null
     private var reconnectAttempts = 0
     private var durableRetryAttempts = 0
     private var ackRetryAttempts = 0
@@ -438,16 +456,38 @@ internal class MessagingWssCoordinator(
         if (!envelope.recipientIdentityId.contentEquals(owner)) {
             throw MessagingWssException("M4 delivery recipient does not match authenticated identity")
         }
-        val ack = inbound.handle(envelope, receivedAt) ?: return
+        val key = MessageKey(envelope.senderIdentityId, envelope.messageId)
+        if (!admitAckCorrelation(socket, key)) return
+        val outcome = inbound.handleWithAckExpiry(envelope, receivedAt) ?: return
+        val ack = outcome.ack
         if (
             !ack.senderIdentityId.contentEquals(envelope.senderIdentityId) ||
             !ack.messageId.contentEquals(envelope.messageId)
         ) {
             throw MessagingWssException("M4 delivery handler returned a mismatched ACK")
         }
-        // ACK is idempotent server-side. Track the key for RETRY_LATER correlation but still re-ACK
-        // an authenticated duplicate delivery so an earlier queued ACK cannot strand server state.
-        recoveredAcksSentThisConnection.add(MessageKey(ack.senderIdentityId, ack.messageId))
+        if (!admitAckCorrelation(socket, key)) return
+        val voiceExpiry = outcome.voiceExpiresAtEpochSeconds
+        if (voiceExpiry != null) {
+            if (voiceExpiry != envelope.expiresAtEpochSeconds) {
+                throw MessagingWssException("Authenticated M5 ACK expiry does not match ciphertext")
+            }
+            // Serialize before the last trusted-clock sample; the native/Keystore
+            // commit may have crossed the M5 deadline since receive-time validation.
+            val encoded = MessagingWire.encodeClientFrame(MessagingClientFrame(ack = ack))
+            val dispatchTime = nowEpochSeconds()
+            if (dispatchTime < receivedAt) {
+                throw MessagingWssException("M5 inbound ACK clock regressed before socket dispatch")
+            }
+            if (dispatchTime >= voiceExpiry) return
+            recoveredAcksSentThisConnection.add(key)
+            if (!socket.sendBinary(encoded)) {
+                throw MessagingWssRetryException("Unable to enqueue M5 WebSocket ACK")
+            }
+            return
+        }
+        // Preserve M4 text ACK and duplicate delivery behavior without a voice TTL policy.
+        recoveredAcksSentThisConnection.add(key)
         sendFrame(socket, MessagingClientFrame(ack = ack))
     }
 
@@ -493,6 +533,9 @@ internal class MessagingWssCoordinator(
         if (socket !== activeSocket || state != MessagingWssState.AUTHENTICATED) return
         val owner = requireAuthenticatedIdentity()
         val plan = recovery.recover(owner)
+        if (plan.inboundAcks.size > MAX_RECOVERABLE_ACKS) {
+            throw MessagingWssException("M4/M5 recovered ACK count exceeds the transport bound")
+        }
         val sendable = ArrayList<Triple<MessageKey, MessagingRecoveredSend, Long>>()
         var activeStagedSends = 0
         plan.outboundSends.forEach { recovered ->
@@ -525,20 +568,37 @@ internal class MessagingWssCoordinator(
             if (dispatchTime < preflightTime) {
                 throw MessagingWssException("M4/M5 outbound clock regressed before socket dispatch")
             }
-            if (dispatchTime >= envelope.expiresAtEpochSeconds) {
-                // The key is not in flight on this socket yet. Terminalize it while
-                // holding the transport lifecycle lock, not after socket enqueueing.
-                if (!recovery.expireOutboundIfDue(
-                        ownerIdentityId = owner,
-                        peerIdentityId = recovered.peerIdentityId,
-                        messageId = recovered.messageId,
-                        nowEpochSeconds = dispatchTime,
-                    )
-                ) {
+            if (dispatchTime >= envelope.expiresAtEpochSeconds || recovered.requiresLiveVoiceAdmission) {
+                // Recheck the current voice owner immediately before dispatch.
+                // This key has not been enqueued on this socket.
+                val terminal = recovery.expireOutboundIfDue(
+                    ownerIdentityId = owner,
+                    peerIdentityId = recovered.peerIdentityId,
+                    messageId = recovered.messageId,
+                    nowEpochSeconds = dispatchTime,
+                )
+                if (terminal) {
+                    activeStagedSends--
+                    return@forEach
+                }
+                if (dispatchTime >= envelope.expiresAtEpochSeconds) {
                     throw MessagingWssException("Expired M4/M5 send was not durably terminalized")
                 }
-                activeStagedSends--
-                return@forEach
+            }
+            if (recovered.requiresLiveVoiceAdmission) {
+                // Durable admission can itself cross the authenticated expiry.
+                val enqueueTime = nowEpochSeconds()
+                if (enqueueTime < dispatchTime) {
+                    throw MessagingWssException("M5 outbound clock regressed after live admission")
+                }
+                if (enqueueTime >= envelope.expiresAtEpochSeconds) {
+                    if (!recovery.expireOutboundIfDue(owner, recovered.peerIdentityId,
+                            recovered.messageId, enqueueTime)) {
+                        throw MessagingWssException("Expired M5 send was not durably terminalized")
+                    }
+                    activeStagedSends--
+                    return@forEach
+                }
             }
             if (sentThisConnection.add(key)) {
                 if (!socket.sendBinary(encoded)) {
@@ -549,9 +609,10 @@ internal class MessagingWssCoordinator(
         }
         plan.inboundAcks.forEach { recovered ->
             val key = MessageKey(recovered.peerIdentityId, recovered.messageId)
-            if (recoveredAcksSentThisConnection.add(key)) {
-                sendFrame(
-                    socket,
+            if (!recoveredAcksSentThisConnection.contains(key)) {
+                // Pre-serialize first; a long recovery or serialization must not
+                // enqueue an expired M5 voice ACK after its verified TTL.
+                val encoded = MessagingWire.encodeClientFrame(
                     MessagingClientFrame(
                         ack = MessagingDeliveryAck(
                             senderIdentityId = recovered.peerIdentityId.copyOf(),
@@ -559,11 +620,41 @@ internal class MessagingWssCoordinator(
                         ),
                     ),
                 )
+                val expiry = recovered.expiresAtEpochSeconds
+                val verifiedAt = recovered.validatedAtEpochSeconds
+                if (expiry != null || verifiedAt != null) {
+                    if (expiry == null || verifiedAt == null || expiry <= verifiedAt) {
+                        throw MessagingWssException("Recovered M5 ACK has an invalid expiry proof")
+                    }
+                    val dispatchTime = nowEpochSeconds()
+                    if (dispatchTime < verifiedAt) {
+                        throw MessagingWssException("M5 recovered ACK clock regressed before socket dispatch")
+                    }
+                    if (dispatchTime >= expiry) return@forEach
+                }
+                if (!admitAckCorrelation(socket, key)) return
+                if (recoveredAcksSentThisConnection.add(key) && !socket.sendBinary(encoded)) {
+                    throw MessagingWssRetryException("Unable to enqueue M4 WebSocket frame")
+                }
             }
         }
         if (activeStagedSends == 0) {
             durableRetryAttempts = 0
         }
+    }
+
+    /**
+     * Keep correlation for every admitted ACK on this socket. A fresh authenticated
+     * connection reconstructs current durable work instead of evicting old keys.
+     * Live delivery calls this before handing an unknown key to the inbound owner.
+     */
+    private fun admitAckCorrelation(socket: MessagingSocket, key: MessageKey): Boolean {
+        if (socket !== activeSocket || state != MessagingWssState.AUTHENTICATED) return false
+        if (key in recoveredAcksSentThisConnection ||
+            recoveredAcksSentThisConnection.size < MAX_ACK_CORRELATION_KEYS
+        ) return true
+        if (hasDurableWorkInFlight()) retryDurableWork(socket) else retryConnection(socket)
+        return false
     }
 
     private fun decodeExactRecoveredEnvelope(
@@ -604,8 +695,12 @@ internal class MessagingWssCoordinator(
 
     private fun ensureSendAcceptanceTimeout(socket: MessagingSocket) {
         if (sendAcceptanceTimeout != null || sentThisConnection.isEmpty()) return
+        val ticket = Any()
+        sendAcceptanceTicket = ticket
         sendAcceptanceTimeout = scheduler.schedule(SEND_ACCEPTANCE_TIMEOUT_MILLIS) {
             synchronized(this) {
+                if (sendAcceptanceTicket !== ticket) return@synchronized
+                sendAcceptanceTicket = null
                 sendAcceptanceTimeout = null
                 if (
                     running &&
@@ -620,8 +715,10 @@ internal class MessagingWssCoordinator(
     }
 
     private fun cancelSendAcceptanceTimeout() {
-        sendAcceptanceTimeout?.cancel()
+        val task = sendAcceptanceTimeout
+        sendAcceptanceTicket = null
         sendAcceptanceTimeout = null
+        task?.cancel()
     }
 
     private fun scheduleAckRetry(socket: MessagingSocket, messageId: ByteArray) {
@@ -633,8 +730,12 @@ internal class MessagingWssCoordinator(
         }
         val delay = retryDelayMillis(ackRetryAttempts)
         ackRetryAttempts++
+        val ticket = Any()
+        ackRetryTicket = ticket
         ackRetryTask = scheduler.schedule(delay) {
             synchronized(this) {
+                if (ackRetryTicket !== ticket) return@synchronized
+                ackRetryTicket = null
                 ackRetryTask = null
                 if (!running || socket !== activeSocket || state != MessagingWssState.AUTHENTICATED) {
                     pendingAckRetryMessageIds.clear()
@@ -657,9 +758,11 @@ internal class MessagingWssCoordinator(
     }
 
     private fun cancelAckRetry() {
-        ackRetryTask?.cancel()
+        val task = ackRetryTask
+        ackRetryTicket = null
         ackRetryTask = null
         pendingAckRetryMessageIds.clear()
+        task?.cancel()
     }
 
     private fun hasDurableWorkInFlight(): Boolean =
@@ -720,7 +823,7 @@ internal class MessagingWssCoordinator(
 
     private fun scheduleReconnect() {
         if (!running) return
-        scheduledReconnect?.cancel()
+        cancelReconnect()
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
             note(M45DiagnosticEvent.RECONNECT_EXHAUSTED)
             running = false
@@ -734,7 +837,7 @@ internal class MessagingWssCoordinator(
 
     private fun scheduleDurableReconnect() {
         if (!running) return
-        scheduledReconnect?.cancel()
+        cancelReconnect()
         if (durableRetryAttempts >= MAX_DURABLE_RETRY_ATTEMPTS) {
             note(M45DiagnosticEvent.RECONNECT_EXHAUSTED)
             running = false
@@ -752,11 +855,22 @@ internal class MessagingWssCoordinator(
         return min(exponential, MAX_RECONNECT_DELAY_MILLIS)
     }
 
+    private fun cancelReconnect() {
+        val task = scheduledReconnect
+        reconnectTicket = null
+        scheduledReconnect = null
+        task?.cancel()
+    }
+
     private fun scheduleReconnectAfter(delayMillis: Long) {
         note(M45DiagnosticEvent.RECONNECT_SCHEDULED)
         state = MessagingWssState.RETRY_WAIT
+        val ticket = Any()
+        reconnectTicket = ticket
         scheduledReconnect = scheduler.schedule(delayMillis) {
             synchronized(this) {
+                if (reconnectTicket !== ticket) return@synchronized
+                reconnectTicket = null
                 scheduledReconnect = null
                 if (running && activeSocket == null) connectNow()
             }
@@ -784,6 +898,9 @@ internal class MessagingWssCoordinator(
         val tasks = listOf(
             scheduledReconnect, authenticationTimeout, sendAcceptanceTimeout, ackRetryTask,
         )
+        reconnectTicket = null
+        sendAcceptanceTicket = null
+        ackRetryTicket = null
         scheduledReconnect = null
         authenticationTimeout = null
         sendAcceptanceTimeout = null
@@ -846,6 +963,10 @@ internal class MessagingWssCoordinator(
 
     companion object {
         const val MAX_QUEUED_STAGED_SENDS = 32
+        const val MAX_RECOVERABLE_ACKS =
+            ConversationHistoryStateCodec.MAX_MESSAGES + VoiceSemanticEventStateCodec.MAX_RECORDS
+        // Leave room for a full replacement of the largest valid recovery plan.
+        const val MAX_ACK_CORRELATION_KEYS = 2 * MAX_RECOVERABLE_ACKS
         const val MAX_RECONNECT_ATTEMPTS = 8
         const val MAX_DURABLE_RETRY_ATTEMPTS = 8
         const val MAX_ACK_RETRY_ATTEMPTS = 8

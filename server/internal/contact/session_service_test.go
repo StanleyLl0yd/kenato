@@ -74,7 +74,7 @@ func (s *identityMemoryStore) GetIdentity(_ context.Context, identityID []byte) 
 	return StoredIdentity{EncodedBundle: bytes.Clone(encoded)}, nil
 }
 
-func (s *identityMemoryStore) CreateInvite(context.Context, [sha256.Size]byte, []byte, int64, int64) (int64, error) {
+func (s *identityMemoryStore) CreateInvite(context.Context, [sha256.Size]byte, []byte, uint64, int64, int64) (int64, error) {
 	return 0, errors.New("unused")
 }
 

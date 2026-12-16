@@ -72,34 +72,7 @@ private class OkHttpMessagingSocket(
         started = true
         delegate = client.newWebSocket(
             request,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    listener.onOpen(this@OkHttpMessagingSocket)
-                }
-
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    listener.onBinaryMessage(this@OkHttpMessagingSocket, bytes.toByteArray())
-                }
-
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    listener.onFailure(
-                        this@OkHttpMessagingSocket,
-                        MessagingWssException("M4 WebSocket text frames are forbidden"),
-                    )
-                    this@OkHttpMessagingSocket.cancel()
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    listener.onClosed(this@OkHttpMessagingSocket)
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    listener.onFailure(
-                        this@OkHttpMessagingSocket,
-                        classifyMessagingSocketFailure(t, response?.code),
-                    )
-                }
-            },
+            MessagingWebSocketCallbacks(this, listener),
         )
         if (cancelled) delegate?.cancel()
     }
@@ -114,5 +87,51 @@ private class OkHttpMessagingSocket(
     override fun cancel() {
         cancelled = true
         delegate?.cancel()
+    }
+}
+
+internal class MessagingWebSocketCallbacks(
+    private val socket: MessagingSocket,
+    private val listener: MessagingSocketListener,
+) : WebSocketListener() {
+    override fun onOpen(webSocket: WebSocket, response: Response) {
+        listener.onOpen(socket)
+    }
+
+    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        if (bytes.size == 0 || bytes.size > MESSAGING_MAX_WIRE_FRAME_BYTES) {
+            rejectFrame(MessagingWssException("M4 WebSocket binary frame size is invalid"))
+            return
+        }
+        listener.onBinaryMessage(socket, bytes.toByteArray())
+    }
+
+    override fun onMessage(webSocket: WebSocket, text: String) {
+        rejectFrame(MessagingWssException("M4 WebSocket text frames are forbidden"))
+    }
+
+    private fun rejectFrame(error: MessagingWssException) {
+        try {
+            listener.onFailure(socket, error)
+        } finally {
+            socket.cancel()
+        }
+    }
+
+    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        // Retire the connection immediately; never wait for a second close callback.
+        try {
+            listener.onClosed(socket)
+        } finally {
+            socket.cancel()
+        }
+    }
+
+    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        listener.onClosed(socket)
+    }
+
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        listener.onFailure(socket, classifyMessagingSocketFailure(t, response?.code))
     }
 }

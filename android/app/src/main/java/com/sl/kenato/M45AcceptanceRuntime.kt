@@ -1,6 +1,30 @@
 package com.sl.kenato
 
 import android.content.Context
+import com.sl.kenato.call.AndroidAtomicFileVoiceDispatchLedgerRawStore
+import com.sl.kenato.call.AndroidForegroundVoiceOwner
+import com.sl.kenato.call.AndroidKeystoreVoiceDispatchLedgerEpochKeys
+import com.sl.kenato.call.ForegroundVoiceMediaProvider
+import com.sl.kenato.call.LocalVoicePinnedContactSource
+import com.sl.kenato.call.LocalVoiceSessionContactSource
+import com.sl.kenato.call.RestorableVoiceSignalMatcher
+import com.sl.kenato.call.VoiceCallEventKind
+import com.sl.kenato.call.VoiceCallKey
+import com.sl.kenato.call.VoiceCallSnapshot
+import com.sl.kenato.call.VoiceDispatchContinuityLedger
+import com.sl.kenato.call.VoiceOutboundCapabilityGuard
+import com.sl.kenato.call.VoiceOutboundHandoffStager
+import com.sl.kenato.call.VoiceSignalPlaintext
+import com.sl.kenato.contact.ContactLocalState
+import com.sl.kenato.session.SessionStateCodec
+import com.sl.kenato.call.AndroidKeystoreVoiceSemanticPayloadCipher
+import com.sl.kenato.call.AtomicFileVoiceSemanticEncryptedStore
+import com.sl.kenato.call.AtomicFileVoiceSignalReplayStore
+import com.sl.kenato.call.DurableVoiceSemanticEventRepository
+import com.sl.kenato.call.VoiceInboundHandoffRecovery
+import com.sl.kenato.call.VoiceInboundPersistenceFacade
+import com.sl.kenato.call.VoiceOutboundHandoffRecovery
+import com.sl.kenato.call.VoiceSignalReplayJournal
 import com.sl.kenato.contact.ContactRepository
 import com.sl.kenato.diagnostics.M45DiagnosticJournal
 import com.sl.kenato.contact.PinnedContact
@@ -31,6 +55,8 @@ import com.sl.kenato.messaging.WssMessagingDurableWorkFlusher
 import com.sl.kenato.messaging.WssMessagingOutboundAdmission
 import com.sl.kenato.messaging.SerializedMessagingRetryScheduler
 import com.sl.kenato.messaging.SerializedMessagingSocketFactory
+import com.sl.kenato.storage.M45CrossProcessLease
+import com.sl.kenato.storage.M5IdentityRecoveryStorage
 import com.sl.kenato.storage.ProcessLocalOwnerRegistry
 import com.sl.kenato.session.EstablishedSession
 import com.sl.kenato.session.LocalSessionRepository
@@ -115,6 +141,10 @@ internal interface M45MessagingBoundary : AutoCloseable {
     fun currentState(): MessagingWssState
     fun sendText(ownerIdentityId: ByteArray, peerIdentityId: ByteArray, text: String): MessagingConversationMessage
     fun conversation(ownerIdentityId: ByteArray, peerIdentityId: ByteArray): MessagingConversationState
+    fun voiceSnapshot(): VoiceCallSnapshot? = null
+    fun voiceFailed(): Boolean = false
+    fun dialVoice(peerIdentityId: ByteArray): Unit = error("Voice unavailable")
+    fun actVoice(key: VoiceCallKey, kind: VoiceCallEventKind): Unit = error("Voice unavailable")
 }
 
 /**
@@ -140,8 +170,11 @@ internal fun closeM45Resources(stop: () -> Unit, release: () -> Unit) {
 private val processTransportGates = ProcessLocalOwnerRegistry<M45ProcessTransportGate>()
 
 internal fun processTransportGate(context: Context): M45ProcessTransportGate =
-    processTransportGates.getOrCreate(context.applicationContext.noBackupFilesDir.canonicalPath) {
-        M45ProcessTransportGate()
+    context.applicationContext.noBackupFilesDir.canonicalFile.let { directory ->
+        processTransportGates.getOrCreate(directory.path) {
+            val lease by lazy { M45CrossProcessLease.shared(directory) }
+            M45ProcessTransportGate(recoveryPending = { M5IdentityRecoveryStorage.pendingForCandidate(context) }) { lease }
+        }
     }
 
 internal class M45AcceptanceRuntime(
@@ -237,6 +270,16 @@ internal class M45AcceptanceRuntime(
         messaging.conversation(currentIdentityId(), peerIdentityId.copyOf())
     }
 
+    fun voiceSnapshot(): VoiceCallSnapshot? = synchronized(processGate) {
+        if (!closed && processGate.isAvailable(ownerToken)) messaging.voiceSnapshot() else null
+    }
+
+    fun voiceFailed(): Boolean = synchronized(processGate) { messaging.voiceFailed() }
+
+    fun dialVoice(peer: ByteArray) = withOwner { messaging.dialVoice(peer.copyOf()) }
+
+    fun actVoice(key: VoiceCallKey, kind: VoiceCallEventKind) = withOwner { messaging.actVoice(key, kind) }
+
     override fun close() = synchronized(processGate) {
         if (closed) return@synchronized
         closed = true
@@ -315,9 +358,13 @@ internal class M45AcceptanceRuntime(
     }
 
     companion object {
-        fun create(context: Context, serviceOrigin: URI): M45AcceptanceRuntime {
+        fun create(
+            context: Context, serviceOrigin: URI, foreground: () -> Boolean = { false },
+        ): M45AcceptanceRuntime {
             val appContext = context.applicationContext
             val processGate = processTransportGate(appContext)
+            processGate.requireStorageLease()
+            processGate.recordRuntimeIssued()
             val ownerToken = Any()
             val identityRepository = LocalIdentityRepository.create(appContext)
             val contactRepository = ContactRepository.create(appContext, serviceOrigin)
@@ -325,7 +372,7 @@ internal class M45AcceptanceRuntime(
             val sessionRepository = LocalSessionRepository.create(appContext)
             val sessionCoordinator = SessionCoordinator.create(appContext, serviceOrigin, sessionRepository)
             val messagingBoundary = AndroidM45MessagingBoundary(
-                appContext, serviceOrigin, sessionRepository, processGate, ownerToken,
+                appContext, serviceOrigin, sessionRepository, processGate, ownerToken, foreground,
             )
 
             return M45AcceptanceRuntime(
@@ -373,13 +420,28 @@ private class AndroidM45MessagingBoundary(
     private val sessionRepository: LocalSessionRepository,
     processGate: M45ProcessTransportGate,
     ownerToken: Any,
+    foreground: () -> Boolean,
 ) : M45MessagingBoundary {
     private val identityRepository = LocalIdentityRepository.create(context)
     private val diagnosticJournal = M45DiagnosticJournal(context)
     private val history = ConversationHistoryRepository(AtomicFileConversationHistoryStore(context))
+    private val handoffs = LocalMessagingSessionHandoffRepository(sessionRepository)
+    private val candidate = context.applicationContext.packageName == "com.sl.kenato.m160voice"
+    private val voiceReplay = if (candidate) VoiceSignalReplayJournal(AtomicFileVoiceSignalReplayStore(context)) else null
+    private val voiceSemantic = if (candidate) DurableVoiceSemanticEventRepository(
+        AtomicFileVoiceSemanticEncryptedStore(context), AndroidKeystoreVoiceSemanticPayloadCipher(),
+    ) else null
+    private val voiceRecovery = voiceReplay?.let(::VoiceInboundHandoffRecovery)
+    private val voicePersistence = voiceRecovery?.let {
+        VoiceInboundPersistenceFacade(it, requireNotNull(voiceSemantic))
+    }
     private val recovery = MessagingRecoveryCoordinator(
-        sessions = LocalMessagingSessionHandoffRepository(sessionRepository),
+        sessions = handoffs,
         history = history,
+        voice = voiceRecovery,
+        voiceSink = voiceSemantic,
+        verifiedVoiceAcks = voicePersistence,
+        outboundVoice = if (candidate) VoiceOutboundHandoffRecovery(handoffs, ::mayDispatchVoice) else null,
     )
     private val scheduler = ExecutorMessagingRetryScheduler()
     private val gatedScheduler = SerializedMessagingRetryScheduler(scheduler, processGate) {
@@ -395,6 +457,7 @@ private class AndroidM45MessagingBoundary(
         inbound = DurableMessagingInboundDeliveryHandler(
             sessions = LocalMessagingInboundSessionDriver(sessionRepository),
             history = history,
+            voice = voicePersistence,
         ),
         scheduler = gatedScheduler,
         diagnostics = diagnosticJournal::record,
@@ -411,9 +474,52 @@ private class AndroidM45MessagingBoundary(
         durableWork = WssMessagingDurableWorkFlusher(wss),
     )
 
-    override fun start() = wss.start()
+    private val voiceOwner = if (candidate) {
+        val guard = VoiceOutboundCapabilityGuard(
+            LocalVoicePinnedContactSource(ContactLocalState.create(context)),
+            LocalVoiceSessionContactSource(sessionRepository),
+            voiceConsentRepository(context),
+        )
+        AndroidForegroundVoiceOwner(
+            context, processGate, ownerToken,
+            requireNotNull(context.applicationContext as? ForegroundVoiceMediaProvider),
+            foreground,
+            transportReady = { wss.currentState() == MessagingWssState.AUTHENTICATED },
+            identity = { decodeM45IdentityId(requireNotNull(identityRepository.current()).identityId) },
+            guard = guard,
+            matcher = RestorableVoiceSignalMatcher(requireNotNull(voiceReplay), requireNotNull(voiceSemantic)),
+            continuity = VoiceDispatchContinuityLedger(
+                AndroidAtomicFileVoiceDispatchLedgerRawStore(context),
+                AndroidKeystoreVoiceDispatchLedgerEpochKeys(context),
+            ),
+            stage = VoiceOutboundHandoffStager(
+                guard, LocalMessagingOutboundSessionDriver(sessionRepository), handoffs, history,
+            ),
+            hasPendingVoice = { owner ->
+                handoffs.pendingMessageHandoffs(owner).any {
+                    it.direction == SessionStateCodec.HANDOFF_DIRECTION_OUTBOUND &&
+                        it.encodedPlaintext.size >= 2 && it.encodedPlaintext[0] == 8.toByte() &&
+                        it.encodedPlaintext[1] == 2.toByte()
+                }
+            },
+            flush = wss::flushDurableWork,
+        )
+    } else null
 
-    override fun stop() = wss.stop()
+    private fun mayDispatchVoice(signal: VoiceSignalPlaintext): Boolean = voiceOwner?.mayDispatch(signal) == true
+
+    override fun start() {
+        wss.start()
+        voiceOwner?.start()
+    }
+
+    override fun stop() = closeM45Resources({ voiceOwner?.stop() }, wss::stop)
+
+    override fun voiceSnapshot(): VoiceCallSnapshot? = voiceOwner?.snapshot()
+    override fun voiceFailed(): Boolean = voiceOwner?.failed() == true
+    override fun dialVoice(peerIdentityId: ByteArray) = requireNotNull(voiceOwner).dial(peerIdentityId)
+    override fun actVoice(key: VoiceCallKey, kind: VoiceCallEventKind) =
+        requireNotNull(voiceOwner).action(key, kind)
 
     override fun currentState(): MessagingWssState = wss.currentState()
 
@@ -429,6 +535,6 @@ private class AndroidM45MessagingBoundary(
     ): MessagingConversationState = conversations.conversation(ownerIdentityId, peerIdentityId)
 
     override fun close() {
-        closeM45Resources(wss::stop, scheduler::close)
+        closeM45Resources({ closeM45Resources({ voiceOwner?.close() }, wss::stop) }, scheduler::close)
     }
 }

@@ -1,0 +1,62 @@
+name: Build controlled WebRTC ARM64
+description: Rebuild the exact compile-only M160 AAR without publishing binaries
+runs:
+  using: composite
+  steps:
+    - name: Checkout pinned upstream build recipe
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: 12e2f2007e29ccf698341df26474d93f4b4451d3
+        path: .kenato-upstream-build
+        persist-credentials: false
+
+    - name: Prepare disposable Ubuntu runner
+      shell: bash
+      run: |
+        set -euo pipefail
+        test -z "${KENATO_KEYSTORE_PATH:-}${KENATO_KEYSTORE_PASSWORD:-}${KENATO_KEY_ALIAS:-}${KENATO_KEY_PASSWORD:-}"
+        df -h
+        docker image prune -af
+        sudo rm -rf -- /usr/local/.ghcup /usr/share/swift /usr/share/dotnet
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends binutils git locales lsb-release ninja-build \
+          pkg-config python3 python3-setuptools rsync unzip xz-utils openjdk-11-jdk
+        df -h
+
+    - name: Reproduce and verify exact controlled AAR
+      shell: bash
+      run: |
+        set -euo pipefail
+        umask 077
+        recipe="$GITHUB_WORKSPACE/.kenato-upstream-build"
+        test "$(git -C "$recipe" rev-parse HEAD)" = 12e2f2007e29ccf698341df26474d93f4b4451d3
+        git -C "$recipe" diff --exit-code HEAD --
+        archive="$(mktemp "$RUNNER_TEMP/ndk-r30.XXXXXX")"
+        trap 'rm -f -- "$archive"' EXIT
+        mkdir "$RUNNER_TEMP/ndk-r30-evidence"
+        curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 --max-filesize 738633529 \
+          --output "$archive" https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+        python3 "$recipe/scripts/inspect_ndk_r30_crt_notices.py" "$archive" "$RUNNER_TEMP/ndk-r30-evidence"
+        rm -f -- "$archive"
+        bash "$recipe/scripts/build_upstream_webrtc_android.sh"
+        PYTHONPATH="$recipe/scripts" python3 - "$RUNNER_TEMP" "$recipe/upstream-webrtc-evidence" <<'PY'
+        import sys
+        from pathlib import Path
+        import prepare_upstream_kenato_probe as probe
+        import finalize_upstream_webrtc_ndk as ndk
+        import upstream_webrtc_supplemental_notices as supplements
+
+        root, evidence = map(Path, sys.argv[1:])
+        source = root / "kenato-upstream-local/kenato-upstream-local.aar"
+        output = root / "kenato-upstream-local/kenato-upstream-ndk.aar"
+        probe.read_aar(source, supplements.load(evidence / "supplemental-notices"))
+        ndk.finalize(source, output, root / "ndk-r30-evidence", evidence / "ndk-crt-evidence/crt-object-sha256.txt")
+        PY
+        python3 "$GITHUB_WORKSPACE/scripts/verify_controlled_m160_candidate.py" "$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-ndk.aar"
+
+    - name: Remove disposable build source and intermediate inputs
+      if: always()
+      shell: bash
+      run: |
+        rm -rf -- "$GITHUB_WORKSPACE/.kenato-upstream-build" "$RUNNER_TEMP/ndk-r30-evidence"
+        rm -f -- "$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-local.aar"

@@ -2,6 +2,10 @@ package com.sl.kenato
 
 import android.content.Context
 import com.sl.kenato.call.AndroidKeystoreVoiceCapabilityCipher
+import com.sl.kenato.call.AndroidKeystoreVoiceConsentEpochKeys
+import com.sl.kenato.call.EpochBoundVoiceConsentStore
+import com.sl.kenato.call.VoiceCapabilityConsentStateCodec
+import com.sl.kenato.storage.ProcessLocalOwnerRegistry
 import com.sl.kenato.call.AtomicFileVoiceCapabilityEncryptedStore
 import com.sl.kenato.call.DurableVoiceCapabilityConsentRepository
 import com.sl.kenato.call.LocalVoiceCapabilitySigner
@@ -21,10 +25,7 @@ internal class M5VoiceCapabilityLocalBridge(
     contacts: ContactLocalState,
 ) {
     private val pinned = LocalVoicePinnedContactSource(contacts)
-    private val consent = DurableVoiceCapabilityConsentRepository(
-        AtomicFileVoiceCapabilityEncryptedStore(context.applicationContext),
-        AndroidKeystoreVoiceCapabilityCipher(),
-    )
+    private val consent = voiceConsentRepository(context)
     private val service = VoiceCapabilityOutOfBandService(
         LocalVoiceCapabilitySigner(identities), pinned, consent,
     )
@@ -58,5 +59,23 @@ internal class M5VoiceCapabilityLocalBridge(
             ownerIdentityId.copyOf(), peerIdentityId.copyOf(),
             contact.identityPublicKey.copyOf(),
         )
+    }
+}
+
+private val voiceConsentOwners = ProcessLocalOwnerRegistry<DurableVoiceCapabilityConsentRepository>()
+
+/** Same consent repository for the QR UI and the candidate call runtime. */
+internal fun voiceConsentRepository(context: Context): DurableVoiceCapabilityConsentRepository {
+    val app = context.applicationContext
+    return voiceConsentOwners.getOrCreate(app.noBackupFilesDir.canonicalPath) {
+        val store = if (app.packageName == "com.sl.kenato.m160voice") {
+            EpochBoundVoiceConsentStore(
+                AtomicFileVoiceCapabilityEncryptedStore(app, VoiceCapabilityConsentStateCodec.MAX_ENCRYPTED_BYTES + 128),
+                AndroidKeystoreVoiceConsentEpochKeys(app),
+            )
+        } else {
+            AtomicFileVoiceCapabilityEncryptedStore(app)
+        }
+        DurableVoiceCapabilityConsentRepository(store, AndroidKeystoreVoiceCapabilityCipher())
     }
 }

@@ -176,6 +176,22 @@ class VoiceSignalReplayJournalTest {
     }
 
     @Test
+    fun falselySuccessfulClaimWriteCannotAuthorizeAnEffect() {
+        val store = MemoryStore()
+        val journal = VoiceSignalReplayJournal(store)
+        journal.importAuthenticatedInboundHandoff(OWNER, handoff(message = 47), NOW)
+        val permit = journal.pendingLiveDispatchPermits(OWNER, NOW).single()
+        val before = store.bytes!!.copyOf()
+        store.dropWrites = true
+        assertThrows(VoiceSignalReplayException::class.java) {
+            journal.claimLiveDispatchPermit(OWNER, permit, NOW)
+        }
+        assertArrayEquals(before, store.bytes)
+        store.dropWrites = false
+        assertTrue(journal.claimLiveDispatchPermit(OWNER, permit, NOW))
+    }
+
+    @Test
     fun wrongDigestWrongOwnerSuppressedOrExpiredClaimsFailClosed() {
         val store = MemoryStore()
         val journal = VoiceSignalReplayJournal(store)
@@ -368,9 +384,11 @@ class VoiceSignalReplayJournalTest {
     private class MemoryStore : VoiceSignalReplayStore {
         var bytes: ByteArray? = null
         var failWrite = false
+        var dropWrites = false
         override fun read(): ByteArray? = bytes?.copyOf()
         override fun write(bytes: ByteArray): Boolean {
             if (failWrite) return false
+            if (dropWrites) return true
             this.bytes = bytes.copyOf()
             return true
         }

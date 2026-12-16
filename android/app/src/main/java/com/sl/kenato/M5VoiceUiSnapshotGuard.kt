@@ -1,5 +1,7 @@
 package com.sl.kenato
 
+import com.sl.kenato.messaging.MessagingWssState
+
 /**
  * Compose/controller thread boundary for short-lived signed QR records.
  * An async snapshot prepared in an earlier Activity foreground epoch must
@@ -7,6 +9,21 @@ package com.sl.kenato
  * foreground was entered before the stale callback reaches the main thread.
  */
 internal object M5VoiceUiSnapshotGuard {
+    /** Present recovery/setup instead of unusable chat/call controls while
+     * the isolated candidate's authoritative storage state is blocked. */
+    fun requiresStorageSetup(candidate: Boolean, state: M45AcceptanceUiState): Boolean =
+        candidate && (state.storageUnavailable || state.recoveryRestartRequired ||
+            state.sessionSetupStatus != com.sl.kenato.session.M5SessionSetupStatus.READY)
+
+    /** Async decode results (including errors) belong only to the current
+     * selection and accessible Contacts screen. Check live state after I/O. */
+    fun mayApplyPhotoResult(
+        candidate: Boolean,
+        current: M45AcceptanceUiState,
+        contactsScreen: Boolean,
+        currentSelection: Boolean,
+    ): Boolean = contactsScreen && currentSelection && !requiresStorageSetup(candidate, current)
+
     /**
      * A picked QR image belongs to the same pinned peer AND the same local approval
      * generation. Resetting consent must fence a picker callback or decode that
@@ -20,6 +37,18 @@ internal object M5VoiceUiSnapshotGuard {
         operationInProgress: Boolean = false,
     ): Boolean = !operationInProgress && requestPeerId != null && requestPeerId == selectedPeerId &&
         requestResetEpoch == currentResetEpoch
+
+    /** No previous private snapshot or QR may survive loss of storage ownership.
+     * This is not a successful reset and must retain the existing operation fences. */
+    fun storageUnavailable(current: M45AcceptanceUiState, error: String): M45AcceptanceUiState =
+        M45AcceptanceUiState(
+            voiceUiEpoch = current.voiceUiEpoch,
+            voiceConsentResetEpoch = current.voiceConsentResetEpoch,
+            busy = current.busy,
+            storageUnavailable = true,
+            messagingState = MessagingWssState.FAILED,
+            error = error,
+        )
 
     /** Failure of optional voice consent storage never blocks M4 text UI. */
     fun confirmedOrUnavailable(check: () -> Boolean): Boolean =
@@ -93,6 +122,8 @@ internal object M5VoiceUiSnapshotGuard {
             voiceUiEpoch = current.voiceUiEpoch,
             voiceChallengeQr = incoming.voiceChallengeQr.takeIf { mayExpose },
             voiceProofQr = incoming.voiceProofQr.takeIf { mayExpose },
+            voiceCall = incoming.voiceCall.takeIf { foreground },
+            voiceFailed = foreground && incoming.voiceFailed,
         )
     }
 }

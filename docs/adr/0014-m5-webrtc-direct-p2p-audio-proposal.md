@@ -1,6 +1,8 @@
 # ADR 0014 (proposed): Android client-only P2P voice media
 
-Status: **PROPOSED, NOT ACCEPTED OR ENABLED**
+Status: **HISTORICAL PROPOSAL — NOT INDEPENDENT ACCEPTANCE**
+
+Current M5 implementation decisions: see [M5 ARM64 vendor decision](../development/M5_ARM64_VENDOR_DECISION.md), [M160 foreground integration](../development/M5_M160_VOICE_INTEGRATION.md), and ADR 0012/0013. The owner selected the exact M160 ARM64-only candidate for isolated foreground audio integration. Earlier vendor choices, three-ABI proposal, JDK 17 build-tool assumptions and inactive prototype descriptions below are historical, not current requirements. The default v0.0.4 application remains unchanged; independent native/security/legal acceptance, signed-package activation, and physical gates remain open. No STUN, TURN, video, new server or background calling is authorized.
 Milestone: M5/#84, implementation tracker #88; acceptance/security tracker #87.
 Date: 2026-10-14
 

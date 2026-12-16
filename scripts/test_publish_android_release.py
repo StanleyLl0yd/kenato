@@ -232,6 +232,7 @@ def run_case(
     tag_probe_error: bool = False,
     main_change_after_upload: bool = False,
     published_lookup_error: bool = False,
+    manifest_variant: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], dict]:
     with tempfile.TemporaryDirectory(prefix="kenato-release-publisher-") as tmp:
         root = Path(tmp)
@@ -242,6 +243,20 @@ def run_case(
 
         release_dir = root / "release"
         prepare_release(release_dir)
+        if manifest_variant is not None:
+            checksum = release_dir / "Kenato-0.0.2.sha256"
+            apk, aab = checksum.read_text(encoding="utf-8").splitlines()
+            extra = release_dir / "extra.txt"
+            extra.write_bytes(b"unrelated fixture")
+            variants = {
+                "apk_only": [apk],
+                "aab_only": [aab],
+                "duplicate": [apk, apk, aab],
+                "reordered": [aab, apk],
+                "extra": [apk, aab, f"{hashlib.sha256(extra.read_bytes()).hexdigest()}  {extra.name}"],
+                "wrong_digest": ["0" * 64 + apk[64:], aab],
+            }
+            checksum.write_text("\n".join(variants[manifest_variant]) + "\n", encoding="utf-8")
 
         state_path = root / "state.json"
         state = {
@@ -361,6 +376,15 @@ def test_wrong_preexisting_tag_fails_before_mutation() -> None:
     require(not state["deleted"], "nothing should need cleanup before release creation")
 
 
+def test_manifest_must_match_both_canonical_assets_before_mutation() -> None:
+    for variant in ("apk_only", "aab_only", "duplicate", "reordered", "extra", "wrong_digest"):
+        completed, state = run_case(manifest_variant=variant)
+        require(completed.returncode != 0, f"invalid manifest accepted: {variant}")
+        require("Release checksum manifest mismatch" in completed.stderr, completed.stderr)
+        require(state["release"] is None and not state["deleted"] and not state["tag_exists"],
+                f"invalid manifest caused release mutation: {variant}")
+
+
 if __name__ == "__main__":
     test_happy_path_without_preexisting_tag()
     test_happy_path_with_exact_preexisting_tag()
@@ -370,4 +394,5 @@ if __name__ == "__main__":
     test_post_publish_verification_failure_preserves_release()
     test_non_404_tag_probe_error_fails_before_mutation()
     test_wrong_preexisting_tag_fails_before_mutation()
+    test_manifest_must_match_both_canonical_assets_before_mutation()
     print("Android release publisher regression tests: OK")

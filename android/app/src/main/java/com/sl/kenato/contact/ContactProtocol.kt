@@ -102,6 +102,14 @@ internal object ContactCanonical {
         return inviteDomain + creatorIdentityId + token
     }
 
+    fun inviteCreationPayload(creatorIdentityId: ByteArray, token: ByteArray, revision: Long): ByteArray {
+        requireExact(creatorIdentityId, CONTACT_ID_BYTES, "creator identity id")
+        requireExact(token, INVITE_TOKEN_BYTES, "invite token")
+        if (revision <= 0) throw ContactProtocolException("Invite creation revision is invalid")
+        return "KENATO-INVITE-CREATE-V1\u0000".toByteArray(Charsets.UTF_8) +
+            creatorIdentityId + token + java.nio.ByteBuffer.allocate(8).putLong(revision).array()
+    }
+
     fun redemptionPayload(
         creatorIdentityId: ByteArray,
         redeemerIdentityId: ByteArray,
@@ -180,6 +188,17 @@ internal object ContactCrypto {
             )
         ) {
             throw ContactProtocolException("Invite signature is invalid")
+        }
+    }
+
+    fun verifyInviteCreation(invite: M2InviteDescriptor, revision: Long, signature: ByteArray, creatorPublicKey: ByteArray) {
+        requireBounded(signature, MAX_CONTACT_SIGNATURE_BYTES, "creation signature")
+        val key = canonicalP256PublicKey(creatorPublicKey)
+        if (!MessageDigest.isEqual(identityId(creatorPublicKey), invite.creatorIdentityId) || !verifySignature(
+                key, ContactCanonical.inviteCreationPayload(invite.creatorIdentityId, invite.token, revision), signature,
+            )
+        ) {
+            throw ContactProtocolException("Invite creation signature is invalid")
         }
     }
 

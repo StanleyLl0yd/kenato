@@ -18,13 +18,13 @@ func TestPruneExpiredInvitesRemovesOnlyExpiredRows(t *testing.T) {
 	mustPublish(t, ctx, service, creator)
 
 	first := signedInvite(t, creator, creatorKey, deterministicToken(71))
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: first}); err != nil {
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, first)); err != nil {
 		t.Fatal(err)
 	}
 
 	now = now.Add(time.Hour)
 	second := signedInvite(t, creator, creatorKey, deterministicToken(72))
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: second}); err != nil {
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, second)); err != nil {
 		t.Fatal(err)
 	}
 

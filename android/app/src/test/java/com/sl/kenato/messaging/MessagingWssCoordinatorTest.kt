@@ -101,6 +101,85 @@ class MessagingWssCoordinatorTest {
     }
 
     @Test
+    fun delayedVoiceAckRecoveryDoesNotQueueExpiredAck() {
+        val fixture = Fixture()
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            emptyList(),
+            listOf(
+                MessagingRecoveredAck(
+                    PEER.copyOf(), messageId(31),
+                    expiresAtEpochSeconds = 101L,
+                    validatedAtEpochSeconds = 100L,
+                ),
+            ),
+        )
+        fixture.recovery.afterRecover = { fixture.now = 101L }
+        val socket = fixture.authenticate()
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(1, socket.sent.size) // Authentication only, not an expired M5 ACK.
+    }
+
+    @Test
+    fun recoveredVoiceAckStillLiveAtFinalDispatchCanBeEnqueued() {
+        val fixture = Fixture()
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            emptyList(),
+            listOf(
+                MessagingRecoveredAck(
+                    PEER.copyOf(), messageId(32),
+                    expiresAtEpochSeconds = 102L,
+                    validatedAtEpochSeconds = 100L,
+                ),
+            ),
+        )
+        fixture.recovery.afterRecover = { fixture.now = 101L }
+        val socket = fixture.authenticate()
+        assertEquals(2, socket.sent.size)
+        val ack = MessagingWire.decodeClientFrame(socket.sent.last()).ack!!
+        assertArrayEquals(messageId(32), ack.messageId)
+    }
+
+    @Test
+    fun recoveredVoiceAckClockRollbackFailsClosedBeforeSocketDispatch() {
+        val fixture = Fixture()
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            emptyList(),
+            listOf(
+                MessagingRecoveredAck(
+                    PEER.copyOf(), messageId(33),
+                    expiresAtEpochSeconds = 111L,
+                    validatedAtEpochSeconds = 100L,
+                ),
+            ),
+        )
+        fixture.recovery.afterRecover = { fixture.now = 99L }
+        val socket = fixture.authenticate()
+        assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+        assertTrue(socket.cancelled)
+        assertEquals(1, socket.sent.size)
+    }
+
+    @Test
+    fun incompleteOrContradictoryVoiceAckExpiryProofFailsClosed() {
+        val malformed = listOf(
+            MessagingRecoveredAck(PEER.copyOf(), messageId(34), expiresAtEpochSeconds = 120L),
+            MessagingRecoveredAck(PEER.copyOf(), messageId(34), validatedAtEpochSeconds = 100L),
+            MessagingRecoveredAck(
+                PEER.copyOf(), messageId(34),
+                expiresAtEpochSeconds = 100L, validatedAtEpochSeconds = 100L,
+            ),
+        )
+        malformed.forEach { ack ->
+            val fixture = Fixture()
+            fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), listOf(ack))
+            val socket = fixture.authenticate()
+            assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+            assertTrue(socket.cancelled)
+            assertEquals(1, socket.sent.size)
+        }
+    }
+
+    @Test
     fun delayedRecoveryPreflightCannotQueueExpiredEnvelope() {
         val fixture = Fixture()
         val envelope = outboundEnvelope(1)
@@ -139,6 +218,48 @@ class MessagingWssCoordinatorTest {
             MessagingWire.encodeEnvelope(MessagingWire.decodeClientFrame(socket.sent[1]).send!!),
         )
         assertEquals(listOf(100L), fixture.recovery.expiryCheckTimes)
+    }
+
+    @Test
+    fun liveVoiceAdmissionCrossingExpiryCannotEnqueueCiphertext() {
+        val fixture = Fixture()
+        val envelope = outboundEnvelope(1)
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            listOf(MessagingRecoveredSend(PEER.copyOf(), envelope.messageId.copyOf(),
+                MessagingWire.encodeEnvelope(envelope), requiresLiveVoiceAdmission = true)),
+            emptyList(),
+        )
+        fixture.recovery.expireAtOrAfter = 200L
+        fixture.recovery.afterExpiryCheck = {
+            if (fixture.recovery.expiryCheckTimes.size == 2) fixture.now = 200L
+        }
+
+        val socket = fixture.authenticate()
+
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(1, socket.sent.size)
+        assertEquals(listOf(100L, 100L, 200L), fixture.recovery.expiryCheckTimes)
+        assertTrue(fixture.recovery.plan.outboundSends.isEmpty())
+    }
+
+    @Test
+    fun liveVoiceAdmissionClockRollbackFailsClosedBeforeEnqueue() {
+        val fixture = Fixture()
+        val envelope = outboundEnvelope(1)
+        fixture.recovery.plan = MessagingRecoveryPlan(
+            listOf(MessagingRecoveredSend(PEER.copyOf(), envelope.messageId.copyOf(),
+                MessagingWire.encodeEnvelope(envelope), requiresLiveVoiceAdmission = true)),
+            emptyList(),
+        )
+        fixture.recovery.afterExpiryCheck = {
+            if (fixture.recovery.expiryCheckTimes.size == 2) fixture.now = 99L
+        }
+
+        val socket = fixture.authenticate()
+
+        assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+        assertTrue(socket.cancelled)
+        assertEquals(1, socket.sent.size)
     }
 
     @Test
@@ -246,6 +367,94 @@ class MessagingWssCoordinatorTest {
     }
 
     @Test
+    fun slowLiveVoiceImportCannotEnqueueAckAfterExpiry() {
+        val fixture = Fixture()
+        val delivery = inboundEnvelope(41)
+        fixture.inbound.result = MessagingDeliveryAck(PEER.copyOf(), delivery.messageId.copyOf())
+        fixture.inbound.voiceExpiry = delivery.expiresAtEpochSeconds
+        fixture.inbound.afterHandle = { fixture.now = delivery.expiresAtEpochSeconds }
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(1, socket.sent.size)
+        assertEquals(1, fixture.inbound.deliveries.size)
+    }
+
+    @Test
+    fun liveVoiceAckMaySendWhenImportFinishesBeforeDeadline() {
+        val fixture = Fixture()
+        val delivery = inboundEnvelope(42)
+        fixture.inbound.result = MessagingDeliveryAck(PEER.copyOf(), delivery.messageId.copyOf())
+        fixture.inbound.voiceExpiry = delivery.expiresAtEpochSeconds
+        fixture.inbound.afterHandle = { fixture.now = delivery.expiresAtEpochSeconds - 1 }
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(2, socket.sent.size)
+        assertArrayEquals(delivery.messageId,
+            MessagingWire.decodeClientFrame(socket.sent.last()).ack!!.messageId)
+    }
+
+    @Test
+    fun liveVoiceAckWithRegressedClockFailsClosed() {
+        val fixture = Fixture()
+        val delivery = inboundEnvelope(43)
+        fixture.inbound.result = MessagingDeliveryAck(PEER.copyOf(), delivery.messageId.copyOf())
+        fixture.inbound.voiceExpiry = delivery.expiresAtEpochSeconds
+        fixture.inbound.afterHandle = { fixture.now = 99L }
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+        assertTrue(socket.cancelled)
+        assertEquals(1, socket.sent.size)
+    }
+
+    @Test
+    fun liveVoiceAckRejectsWrongExpiryMetadata() {
+        val fixture = Fixture()
+        val delivery = inboundEnvelope(44)
+        fixture.inbound.result = MessagingDeliveryAck(PEER.copyOf(), delivery.messageId.copyOf())
+        fixture.inbound.voiceExpiry = delivery.expiresAtEpochSeconds + 1
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        assertEquals(MessagingWssState.FAILED, fixture.coordinator.currentState())
+        assertTrue(socket.cancelled)
+        assertEquals(1, socket.sent.size)
+    }
+
+    @Test
+    fun lateDuplicateVoiceReceiveNeverResendsExpiredAck() {
+        val fixture = Fixture()
+        val delivery = inboundEnvelope(45)
+        fixture.inbound.result = MessagingDeliveryAck(PEER.copyOf(), delivery.messageId.copyOf())
+        fixture.inbound.voiceExpiry = delivery.expiresAtEpochSeconds
+        var calls = 0
+        fixture.inbound.afterHandle = {
+            calls++
+            fixture.now = if (calls == 1) delivery.expiresAtEpochSeconds - 1
+                else delivery.expiresAtEpochSeconds
+        }
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(2, calls)
+        assertEquals(2, socket.sent.size) // Auth + first live ACK only.
+    }
+
+    @Test
+    fun slowLegacyM4TextAckKeepsExistingSemantics() {
+        val fixture = Fixture()
+        val delivery = inboundEnvelope(46)
+        fixture.inbound.result = MessagingDeliveryAck(PEER.copyOf(), delivery.messageId.copyOf())
+        fixture.inbound.afterHandle = { fixture.now = delivery.expiresAtEpochSeconds }
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(delivery = delivery))
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(2, socket.sent.size) // M4 text ACK unchanged.
+    }
+
+    @Test
     fun mismatchedDeliveryAckFailsClosedWithoutReconnect() {
         val fixture = Fixture()
         val delivery = inboundEnvelope(3)
@@ -333,6 +542,76 @@ class MessagingWssCoordinatorTest {
             fixture.scheduler.executedDelays,
         )
         assertEquals(9, fixture.sockets.created.size)
+    }
+
+    @Test
+    fun cancelledReconnectCannotConsumeNewReconnectSlot() {
+        val fixture = Fixture()
+        fixture.coordinator.start()
+        fixture.sockets.latest.fail()
+        fixture.coordinator.stop()
+        fixture.coordinator.start()
+        fixture.sockets.latest.fail()
+
+        fixture.scheduler.runCancelled(1_000L)
+
+        assertEquals(2, fixture.sockets.created.size)
+        assertEquals(MessagingWssState.RETRY_WAIT, fixture.coordinator.currentState())
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+        fixture.scheduler.runNext()
+        assertEquals(3, fixture.sockets.created.size)
+    }
+
+    @Test
+    fun cancelledSendTimeoutCannotRetireNewWorkOnSameSocket() {
+        val fixture = Fixture()
+        val first = outboundEnvelope(1)
+        val second = outboundEnvelope(2)
+        fun plan(envelope: MessagingEnvelope) = MessagingRecoveryPlan(
+            listOf(MessagingRecoveredSend(PEER.copyOf(), envelope.messageId.copyOf(),
+                MessagingWire.encodeEnvelope(envelope))), emptyList(),
+        )
+        fixture.recovery.plan = plan(first)
+        val socket = fixture.authenticate()
+        socket.serverFrame(MessagingServerFrame(sendAccepted =
+            MessagingSendAccepted(first.recipientIdentityId, first.messageId)))
+        fixture.recovery.plan = plan(second)
+        fixture.coordinator.flushDurableWork()
+        val delay = fixture.scheduler.pendingDelays().single()
+
+        fixture.scheduler.runCancelled(delay)
+
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertFalse(socket.cancelled)
+        assertEquals(listOf(delay), fixture.scheduler.pendingDelays())
+        fixture.coordinator.flushDurableWork()
+        assertEquals(listOf(delay), fixture.scheduler.pendingDelays())
+        fixture.scheduler.runNext()
+        assertTrue(socket.cancelled)
+    }
+
+    @Test
+    fun cancelledAckRetryCannotClearNewConnectionCorrelation() {
+        val fixture = Fixture()
+        val ack = MessagingRecoveredAck(PEER.copyOf(), messageId(1))
+        fixture.recovery.plan = MessagingRecoveryPlan(emptyList(), listOf(ack))
+        val first = fixture.authenticate()
+        val retry = MessagingServerFrame(error = MessagingWireError(MESSAGING_ERROR_RETRY_LATER, ack.messageId))
+        first.serverFrame(retry)
+        first.fail()
+        fixture.scheduler.runNext()
+        val second = fixture.authenticateExisting()
+        second.serverFrame(retry)
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+
+        fixture.scheduler.runCancelled(1_000L)
+
+        assertEquals(MessagingWssState.AUTHENTICATED, fixture.coordinator.currentState())
+        assertEquals(listOf(1_000L), fixture.scheduler.pendingDelays())
+        assertEquals(2, second.sent.size)
+        fixture.scheduler.runNext()
+        assertEquals(3, second.sent.size)
+        assertArrayEquals(ack.messageId, MessagingWire.decodeClientFrame(second.sent.last()).ack!!.messageId)
     }
 
     @Test
@@ -614,8 +893,11 @@ class MessagingWssCoordinatorTest {
         val expiryCheckTimes = ArrayList<Long>()
         var expireAtOrAfter: Long? = null
         var afterExpiryCheck: ((Long) -> Unit)? = null
+        var afterRecover: (() -> Unit)? = null
 
-        override fun recover(ownerIdentityId: ByteArray): MessagingRecoveryPlan = plan
+        override fun recover(ownerIdentityId: ByteArray): MessagingRecoveryPlan = plan.also {
+            afterRecover?.invoke()
+        }
 
         override fun expireOutboundIfDue(
             ownerIdentityId: ByteArray,
@@ -652,6 +934,8 @@ class MessagingWssCoordinatorTest {
 
     private class FakeInbound : MessagingInboundDeliveryHandler {
         var result: MessagingDeliveryAck? = null
+        var voiceExpiry: Long? = null
+        var afterHandle: (() -> Unit)? = null
         val deliveries = ArrayList<MessagingEnvelope>()
         val receiveTimes = ArrayList<Long>()
 
@@ -663,6 +947,14 @@ class MessagingWssCoordinatorTest {
             receiveTimes += receivedAtEpochSeconds
             return result
         }
+
+        override fun handleWithAckExpiry(
+            envelope: MessagingEnvelope,
+            receivedAtEpochSeconds: Long,
+        ): MessagingInboundAckOutcome? = handle(envelope, receivedAtEpochSeconds)?.let {
+            afterHandle?.invoke()
+            MessagingInboundAckOutcome(it, voiceExpiry)
+        }
     }
 
     private class FakeScheduler : MessagingRetryScheduler {
@@ -673,6 +965,12 @@ class MessagingWssCoordinatorTest {
             Task(delayMillis, task).also(tasks::add)
 
         fun pendingDelays(): List<Long> = tasks.filterNot { it.cancelled || it.executed }.map { it.delay }
+
+        fun runCancelled(delay: Long) {
+            val task = tasks.first { it.cancelled && !it.executed && it.delay == delay }
+            task.executed = true
+            task.block()
+        }
 
         fun runNext() {
             val task = tasks.firstOrNull { !it.cancelled && !it.executed } ?: return

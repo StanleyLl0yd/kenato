@@ -118,6 +118,26 @@ class MessagingInboundDeliveryTest {
     }
 
     @Test
+    fun reportedHistoryWriteSuccessWithoutCommitLeavesHandoffAndProducesNoAck() {
+        val fixture = Fixture()
+        val previous = inboundEnvelope(13)
+        fixture.persistHistory(previous)
+        val envelope = inboundEnvelope(14)
+        fixture.sessions.decryptedPlaintext = encodedPlaintext(envelope)
+        fixture.historyStore.dropWrites = true
+
+        assertThrows(ConversationHistoryException::class.java) {
+            fixture.handle(envelope)
+        }
+
+        assertEquals(1, fixture.sessions.decryptCount)
+        assertEquals(0, fixture.sessions.completeCount)
+        assertEquals(1, fixture.sessions.staged.size)
+        assertArrayEquals(envelope.messageId, fixture.sessions.staged.single().messageId)
+        assertArrayEquals(previous.messageId, fixture.history.pendingInboundAcks(OWNER).single().messageId)
+    }
+
+    @Test
     fun cleanupFailureAfterHistoryCommitMakesRetryAckWithoutSecondDecrypt() {
         val fixture = Fixture()
         val envelope = inboundEnvelope(4)
@@ -286,11 +306,13 @@ class MessagingInboundDeliveryTest {
         private var value: ByteArray? = null
         var writeCount = 0
         var failWrites = false
+        var dropWrites = false
 
         override fun read(): ByteArray? = value?.copyOf()
 
         override fun write(value: ByteArray): Boolean {
             if (failWrites) return false
+            if (dropWrites) return true
             this.value = value.copyOf()
             writeCount++
             return true

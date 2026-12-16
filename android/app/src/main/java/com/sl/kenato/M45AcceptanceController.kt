@@ -11,9 +11,16 @@ import com.sl.kenato.contact.InviteUriCodec
 import com.sl.kenato.contact.M2InviteDescriptor
 import com.sl.kenato.diagnostics.M45DiagnosticJournal
 import com.sl.kenato.identity.LocalIdentityRepository
+import com.sl.kenato.session.M5SessionSetupStatus
+import com.sl.kenato.session.M5SessionStorage
+import com.sl.kenato.storage.KeyFirstRecovery
+import com.sl.kenato.storage.M5IdentityRecoveryStorage
 import com.sl.kenato.messaging.MessagingConversationDirection
 import com.sl.kenato.messaging.MessagingConversationDeliveryState
 import com.sl.kenato.messaging.MessagingWssState
+import com.sl.kenato.call.VoiceCallEventKind
+import com.sl.kenato.call.VoiceCallKey
+import com.sl.kenato.call.VoiceCallSnapshot
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.Executors
@@ -46,22 +53,35 @@ internal data class M45AcceptanceUiState(
     val voiceChallengeQr: String? = null,
     val voiceProofQr: String? = null,
     val voiceCapabilityConfirmed: Boolean = false,
+    val voiceCall: VoiceCallSnapshot? = null,
+    val voiceFailed: Boolean = false,
     /** Volatile UI generation forces pasted QR text to be cleared after background. */
     val voiceUiEpoch: Long = 0L,
     /** In-memory reset fence for stale asynchronous voice QR image imports. */
     val voiceConsentResetEpoch: Long = 0L,
     val busy: Boolean = false,
+    val storageUnavailable: Boolean = false,
+    val sessionSetupStatus: M5SessionSetupStatus = M5SessionSetupStatus.READY,
+    val recoveryRestartRequired: Boolean = false,
     val notice: String? = null,
     val error: String? = null,
 )
 
+internal fun requireM45SelectedPeer(expectedPeer: String, currentPeer: ByteArray): ByteArray {
+    check(decodeM45IdentityId(expectedPeer).contentEquals(currentPeer)) {
+        "Selected contact changed; action was not applied"
+    }
+    return currentPeer
+}
+
 internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private val processGate = processTransportGate(appContext)
+    private val voiceCandidate = appContext.packageName == "com.sl.kenato.m160voice"
     private val localTrustOwner = Any()
-    private val identityRepository = LocalIdentityRepository.create(appContext)
-    private val diagnosticJournal = M45DiagnosticJournal(appContext)
-    private val contactState = ContactLocalState.create(appContext)
+    private val identityRepository by lazy { LocalIdentityRepository.create(appContext) }
+    private val diagnosticJournal by lazy { M45DiagnosticJournal(appContext) }
+    private val contactState by lazy { ContactLocalState.create(appContext) }
     private val voiceCapability by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         M5VoiceCapabilityLocalBridge(appContext, identityRepository, contactState)
     }
@@ -70,14 +90,16 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private var ephemeralVoicePeerId: String? = null
     // Only the serialized worker modifies this counter after a durable local reset.
     private var voiceConsentResetEpoch = 0L
-    private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val preferences by lazy {
+        appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    }
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "kenato-m45-acceptance").apply { isDaemon = true }
     }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val silentRefreshInFlight = AtomicBoolean(false)
 
-    private var foreground = false
+    @Volatile private var foreground = false
     private var runtime: M45AcceptanceRuntime? = null
     private var runtimeOrigin: String? = null
     // Main-thread ownership of explicit UI operations. Epoch and ticket are
@@ -85,12 +107,8 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private var nextOperationTicket = 0L
     private var activeOperationTicket: Long? = null
 
-    var state by mutableStateOf(
-        M45AcceptanceUiState(
-            serviceOrigin = preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty(),
-            messagingEnabled = preferences.getBoolean(KEY_MESSAGING_ENABLED, false),
-        ),
-    )
+    // Load persisted preferences on the worker only after acquiring the storage lease.
+    var state by mutableStateOf(M45AcceptanceUiState())
         private set
 
     private val pollRunnable = object : Runnable {
@@ -111,12 +129,16 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         val requestEpoch = state.voiceUiEpoch
         worker.execute {
             try {
-                if (
-                    preferences.getBoolean(KEY_MESSAGING_ENABLED, false) &&
-                    preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty().isNotBlank() &&
-                    identityRepository.current() != null
-                ) {
-                    requireRuntime().startMessaging()
+                synchronized(processGate) {
+                    processGate.requireStorageLease()
+                    if (
+                        sessionSetupStatus() == M5SessionSetupStatus.READY &&
+                        preferences.getBoolean(KEY_MESSAGING_ENABLED, false) &&
+                        preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty().isNotBlank() &&
+                        identityRepository.current() != null
+                    ) {
+                        requireRuntime().startMessaging()
+                    }
                 }
                 val snapshot = buildSnapshot().copy(voiceUiEpoch = requestEpoch)
                 mainHandler.post {
@@ -125,9 +147,12 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
                     }
                 }
             } catch (error: Exception) {
+                if (error is M45StorageLeaseUnavailableException) clearEphemeralVoiceQr()
                 mainHandler.post {
                     if (M5VoiceUiSnapshotGuard.mayApplyForegroundRefresh(state, requestEpoch)) {
-                        state = state.copy(error = userError(error))
+                        state = if (error is M45StorageLeaseUnavailableException) {
+                            M5VoiceUiSnapshotGuard.storageUnavailable(state, userError(error))
+                        } else state.copy(error = userError(error))
                     }
                 }
             }
@@ -142,6 +167,8 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         state = state.copy(
             voiceChallengeQr = null,
             voiceProofQr = null,
+            voiceCall = null,
+            voiceFailed = false,
             voiceUiEpoch = state.voiceUiEpoch + 1,
         )
         worker.execute {
@@ -198,13 +225,15 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
 
     fun selectContact(peerIdentityId: String, onSelected: () -> Unit = {}) =
         launchOperation("Contact selected", onSuccess = onSelected) {
-        clearEphemeralVoiceQr()
-        val owner = requireOwnerIdentityId()
-        val peer = decodeM45IdentityId(peerIdentityId)
-        val exists = contactState.contacts(owner).any { it.identityId.contentEquals(peer) }
-        if (!exists) throw IllegalArgumentException("Selected contact is not pinned locally")
-        if (!preferences.edit().putString(KEY_SELECTED_PEER, peerIdentityId).commit()) {
-            throw IllegalStateException("Unable to persist selected contact")
+        synchronized(processGate) {
+            clearEphemeralVoiceQr()
+            val owner = requireOwnerIdentityId()
+            val peer = decodeM45IdentityId(peerIdentityId)
+            val exists = contactState.contacts(owner).any { it.identityId.contentEquals(peer) }
+            if (!exists) throw IllegalArgumentException("Selected contact is not pinned locally")
+            if (!preferences.edit().putString(KEY_SELECTED_PEER, peerIdentityId).commit()) {
+                throw IllegalStateException("Unable to persist selected contact")
+            }
         }
     }
 
@@ -216,26 +245,40 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         }
     }
 
-    fun stopMessaging() = launchOperation("Messaging transport stopped") {
+    fun stopMessaging() = launchOperation("Messaging transport stopped", requiresReadyStorage = false) {
         runtime?.stopMessaging()
         if (!preferences.edit().putBoolean(KEY_MESSAGING_ENABLED, false).commit()) {
             throw IllegalStateException("Unable to persist messaging state")
         }
     }
 
-    fun sendText(text: String, onStaged: () -> Unit = {}) =
+    fun sendText(expectedPeer: String, text: String, onStaged: () -> Unit = {}) =
         launchOperation("Message staged for durable delivery", onSuccess = onStaged) {
-        val peer = selectedPeerBytes()
-        requireRuntime().sendText(peer, text)
-    }
+            synchronized(processGate) {
+                val peer = requireSelectedPeer(expectedPeer)
+                requireRuntime().sendText(peer, text)
+            }
+        }
 
     /**
      * These three explicit local UI gestures form an offline challenge / signature /
      * proof flow. None of them starts a call or probes an M4 text-only client.
      */
-    fun issueVoiceCapabilityChallenge() = launchOperation("Voice capability challenge ready to share") {
+    fun dialVoice(expectedPeer: String) = launchOperation("Voice call requested") {
+        check(foreground)
+        val peer = requireSelectedPeer(expectedPeer)
+        requireRuntime().dialVoice(peer)
+    }
+
+    fun actVoice(key: VoiceCallKey, kind: VoiceCallEventKind) =
+        launchOperation("Voice action requested") {
+            if (kind == VoiceCallEventKind.LOCAL_ACCEPT) check(foreground)
+            requireRuntime().actVoice(key, kind)
+        }
+
+    fun issueVoiceCapabilityChallenge(expectedPeer: String) = launchOperation("Voice capability challenge ready to share") {
         localTrustMutation {
-            val peer = selectedPeerBytes()
+            val peer = requireSelectedPeer(expectedPeer)
             val challenge = voiceCapability.issueChallengeQr(peer)
             ephemeralVoiceChallenge = challenge
             ephemeralVoiceProof = null
@@ -243,10 +286,10 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         }
     }
 
-    fun approveAndSignVoiceCapabilityChallenge(qr: String, onSigned: () -> Unit = {}) =
+    fun approveAndSignVoiceCapabilityChallenge(expectedPeer: String, qr: String, onSigned: () -> Unit = {}) =
         launchOperation("Signed voice capability proof ready to share", onSuccess = onSigned) {
             localTrustMutation {
-                val peer = selectedPeerBytes()
+                val peer = requireSelectedPeer(expectedPeer)
                 val proof = voiceCapability.approveAndSignChallengeQr(peer, qr.trim())
                 ephemeralVoiceChallenge = null
                 ephemeralVoiceProof = proof
@@ -254,33 +297,76 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             }
         }
 
-    fun approveAndImportVoiceCapabilityProof(qr: String, onImported: () -> Unit = {}) =
+    fun approveAndImportVoiceCapabilityProof(expectedPeer: String, qr: String, onImported: () -> Unit = {}) =
         launchOperation("Pinned voice capability proof accepted", onSuccess = onImported) {
             localTrustMutation {
-                val peer = selectedPeerBytes()
+                val peer = requireSelectedPeer(expectedPeer)
                 voiceCapability.approveAndImportProofQr(peer, qr.trim())
                 clearEphemeralVoiceQr()
             }
         }
 
     fun revokeVoiceCapability(peerIdentityId: String, onReset: () -> Unit = {}) =
-        launchOperation("Local call approval and pending challenge cleared", onSuccess = onReset) {
+        launchOperation("Local call approval and pending challenge cleared", onSuccess = onReset, requiresReadyStorage = false) {
             // No service origin, healthy transport or active runtime is required
             // for explicit local denial. Serialize with grants and WSS callbacks.
             processGate.localRevocation {
-                val currentPeer = selectedPeerBytes()
-                if (encodePeerId(currentPeer) != peerIdentityId) {
-                    throw IllegalStateException("Selected contact changed; reset was not applied")
-                }
+                val currentPeer = requireSelectedPeer(peerIdentityId)
                 voiceCapability.revokeLocalCapability(currentPeer)
                 clearEphemeralVoiceQr()
                 voiceConsentResetEpoch++
             }
         }
 
-    fun refresh() = launchOperation("State refreshed") { }
+    fun activateLegacySessionStorage(finishRetirement: Boolean = false) =
+        launchOperation("Session storage ready; start secure messaging when ready", requiresReadyStorage = false) {
+            check(foreground) { "Storage upgrade requires a foreground confirmation" }
+            processGate.localTrustMutation(localTrustOwner) {
+                check(runtime == null) { "Close the runtime before storage upgrade" }
+                val storage = requireNotNull(M5SessionStorage.forCandidate(appContext))
+                val requiredStatus = if (finishRetirement) M5SessionSetupStatus.RETIREMENT_REQUIRED
+                else M5SessionSetupStatus.UPGRADE_REQUIRED
+                check(storage.setupStatus() == requiredStatus) {
+                    "No eligible confirmed storage operation"
+                }
+                check(preferences.edit().putBoolean(KEY_MESSAGING_ENABLED, false).commit()) {
+                    "Unable to disable automatic messaging start"
+                }
+                storage.activateLegacy(finishRetirement)
+                clearEphemeralVoiceQr()
+            }
+        }
 
-    fun clearDiagnostics() = launchOperation("Local diagnostic journal cleared") {
+    fun recoverLocalIdentity() {
+        val confirmedEpoch = state.voiceUiEpoch
+        launchOperation(
+            "Local recovery completed; force-stop and reopen Kenato before setup",
+            requiresReadyStorage = false,
+            allowedDuringRecovery = true,
+        ) {
+            check(voiceCandidate && foreground && state.voiceUiEpoch == confirmedEpoch) {
+                "Recovery requires a current foreground confirmation"
+            }
+            val status = buildSnapshot().sessionSetupStatus
+            check(status == M5SessionSetupStatus.RECOVERY_REQUIRED || status == M5SessionSetupStatus.RETIREMENT_REQUIRED) {
+                "No eligible storage recovery"
+            }
+            check(runtime == null) { "Force-stop and reopen Kenato before recovery" }
+            processGate.recoverConfirmed {
+                clearEphemeralVoiceQr()
+                voiceConsentResetEpoch++
+                try {
+                    KeyFirstRecovery(M5IdentityRecoveryStorage(appContext), processGate::requireStorageLease).executeConfirmed()
+                } catch (error: Exception) {
+                    throw IllegalStateException("Local recovery incomplete; storage remains blocked", error)
+                }
+            }
+        }
+    }
+
+    fun refresh() = launchOperation("State refreshed", requiresReadyStorage = false, allowedDuringRecovery = true) { }
+
+    fun clearDiagnostics() = launchOperation("Local diagnostic journal cleared", requiresReadyStorage = false) {
         check(diagnosticJournal.clear()) { "Unable to clear local diagnostic journal" }
     }
 
@@ -297,6 +383,8 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private fun launchOperation(
         notice: String,
         onSuccess: () -> Unit = {},
+        requiresReadyStorage: Boolean = true,
+        allowedDuringRecovery: Boolean = false,
         operation: () -> Unit,
     ) {
         if (state.busy || activeOperationTicket != null) return
@@ -307,7 +395,18 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         state = state.copy(busy = true, notice = null, error = null)
         worker.execute {
             try {
-                operation()
+                val admittedOperation = {
+                    processGate.requireStorageLease()
+                    if (!allowedDuringRecovery) processGate.requireRecoveryIdle()
+                    check(!requiresReadyStorage || sessionSetupStatus() == M5SessionSetupStatus.READY) {
+                        "Session storage requires explicit upgrade or recovery"
+                    }
+                    operation()
+                }
+                // Serialize candidate controller mutations with destructive recovery,
+                // including separate Activity workers and offline local trust actions.
+                if (voiceCandidate) synchronized(processGate) { admittedOperation() }
+                else admittedOperation()
                 val snapshot = buildSnapshot().copy(voiceUiEpoch = requestEpoch)
                 val completedResetEpoch = voiceConsentResetEpoch
                 mainHandler.post {
@@ -317,10 +416,22 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
                     )
                 }
             } catch (error: Exception) {
-                val snapshot = runCatching {
-                    buildSnapshot().copy(voiceUiEpoch = requestEpoch)
-                }.getOrNull()
-                val message = userError(error)
+                val attemptedSnapshot = if (error is M45StorageLeaseUnavailableException) null else {
+                    runCatching { buildSnapshot().copy(voiceUiEpoch = requestEpoch) }
+                }
+                val leaseError = (error as? M45StorageLeaseUnavailableException)
+                    ?: (attemptedSnapshot?.exceptionOrNull() as? M45StorageLeaseUnavailableException)
+                val message = userError(leaseError ?: error)
+                val snapshot = if (leaseError != null) {
+                    clearEphemeralVoiceQr()
+                    M5VoiceUiSnapshotGuard.storageUnavailable(
+                        M45AcceptanceUiState(
+                            voiceUiEpoch = requestEpoch,
+                            voiceConsentResetEpoch = voiceConsentResetEpoch,
+                        ),
+                        message,
+                    )
+                } else attemptedSnapshot?.getOrNull()
                 val completedResetEpoch = voiceConsentResetEpoch
                 mainHandler.post {
                     finishOperation(
@@ -369,12 +480,16 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         val requestEpoch = state.voiceUiEpoch
         worker.execute {
             val result = runCatching { buildSnapshot().copy(voiceUiEpoch = requestEpoch) }
+            if (result.exceptionOrNull() is M45StorageLeaseUnavailableException) clearEphemeralVoiceQr()
             mainHandler.post {
                 silentRefreshInFlight.set(false)
-                result.onSuccess { snapshot ->
-                    if (M5VoiceUiSnapshotGuard.mayApplyForegroundRefresh(state, requestEpoch)) {
-                        applySnapshot(snapshot)
-                    }
+                if (M5VoiceUiSnapshotGuard.mayApplyForegroundRefresh(state, requestEpoch)) {
+                    result.onSuccess { snapshot -> applySnapshot(snapshot) }
+                        .onFailure { error ->
+                            if (error is M45StorageLeaseUnavailableException) {
+                                state = M5VoiceUiSnapshotGuard.storageUnavailable(state, userError(error))
+                            }
+                        }
                 }
             }
         }
@@ -390,6 +505,10 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         if (processGate.isPoisoned()) MessagingWssState.FAILED
         else runtime?.messagingState() ?: MessagingWssState.STOPPED
 
+    private fun sessionSetupStatus(): M5SessionSetupStatus =
+        if (voiceCandidate && processGate.recoveryBlocked()) M5SessionSetupStatus.RECOVERY_REQUIRED
+        else M5SessionStorage.forCandidate(appContext)?.setupStatus() ?: M5SessionSetupStatus.READY
+
     private fun requireRuntime(): M45AcceptanceRuntime {
         val origin = M45ServiceOrigin.parse(
             preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty(),
@@ -397,7 +516,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
         val normalized = origin.toString()
         if (runtime == null || runtimeOrigin != normalized) {
             runtime?.close()
-            runtime = M45AcceptanceRuntime.create(appContext, origin)
+            runtime = M45AcceptanceRuntime.create(appContext, origin) { foreground }
             runtimeOrigin = normalized
         }
         return checkNotNull(runtime)
@@ -408,6 +527,9 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             ?: throw IllegalStateException("Initialize the local identity first")
         return decodeM45IdentityId(identity.identityId)
     }
+
+    private fun requireSelectedPeer(expectedPeer: String): ByteArray =
+        requireM45SelectedPeer(expectedPeer, selectedPeerBytes())
 
     private fun selectedPeerBytes(): ByteArray {
         val owner = requireOwnerIdentityId()
@@ -434,8 +556,36 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
     }
 
     private fun buildSnapshot(): M45AcceptanceUiState = synchronized(processGate) {
+        processGate.requireStorageLease()
+        if (voiceCandidate && processGate.recoveryBlocked()) {
+            return@synchronized M45AcceptanceUiState(
+                sessionSetupStatus = M5SessionSetupStatus.RECOVERY_REQUIRED,
+                recoveryRestartRequired = processGate.restartRequiredAfterRecovery(),
+                messagingState = MessagingWssState.FAILED,
+                voiceConsentResetEpoch = voiceConsentResetEpoch,
+            )
+        }
         val origin = preferences.getString(KEY_SERVICE_ORIGIN, "").orEmpty()
-        val identity = identityRepository.current()
+        val setup = sessionSetupStatus()
+        val identity = try {
+            identityRepository.current()
+        } catch (error: Exception) {
+            if (!voiceCandidate) throw error
+            return@synchronized M45AcceptanceUiState(
+                sessionSetupStatus = M5SessionSetupStatus.RECOVERY_REQUIRED,
+                messagingState = MessagingWssState.FAILED,
+                voiceConsentResetEpoch = voiceConsentResetEpoch,
+            )
+        }
+        if (setup != M5SessionSetupStatus.READY) {
+            return@synchronized M45AcceptanceUiState(
+                serviceOrigin = origin,
+                identityId = identity?.identityId,
+                sessionSetupStatus = setup,
+                messagingState = MessagingWssState.FAILED,
+                voiceConsentResetEpoch = voiceConsentResetEpoch,
+            )
+        }
         if (identity == null) {
             return@synchronized M45AcceptanceUiState(
                 serviceOrigin = origin,
@@ -518,6 +668,8 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
             voiceChallengeQr = ephemeralVoiceChallenge.takeIf { showVoiceQr },
             voiceProofQr = ephemeralVoiceProof.takeIf { showVoiceQr },
             voiceCapabilityConfirmed = confirmedVoice,
+            voiceCall = runtime?.voiceSnapshot().takeIf { foreground },
+            voiceFailed = foreground && runtime?.voiceFailed() == true,
             voiceUiEpoch = state.voiceUiEpoch,
             voiceConsentResetEpoch = voiceConsentResetEpoch,
         )
@@ -526,7 +678,7 @@ internal class M45AcceptanceController(context: Context) : AutoCloseable {
     private fun applySnapshot(
         snapshot: M45AcceptanceUiState,
         notice: String? = state.notice,
-        error: String? = state.error,
+        error: String? = state.error.takeUnless { state.storageUnavailable },
     ) {
         // Work on the serialized worker may produce a snapshot *before* background or a
         // contact change, then post it *after* the UI has resumed. The epoch can only

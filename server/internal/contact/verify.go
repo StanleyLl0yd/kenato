@@ -59,6 +59,21 @@ func VerifyInviteDescriptor(invite InviteDescriptor, creatorPublicKey []byte) er
 	return nil
 }
 
+func VerifyInviteCreationProof(invite InviteDescriptor, revision uint64, signature, creatorPublicKey []byte) error {
+	if !validSignature(signature) {
+		return ErrInvalidInvite
+	}
+	key, err := signerKey(invite.CreatorIdentityID, creatorPublicKey)
+	if err != nil {
+		return ErrInvalidInvite
+	}
+	payload, err := InviteCreationPayload(invite.CreatorIdentityID, invite.InviteToken, revision)
+	if err != nil || !verifyP256Signature(key, payload, signature) {
+		return ErrInvalidInvite
+	}
+	return nil
+}
+
 func VerifyRedemptionProof(creatorIdentityID, redeemerIdentityID, inviteToken, signature, redeemerPublicKey []byte) error {
 	if !validSignature(signature) {
 		return ErrInvalidInvite

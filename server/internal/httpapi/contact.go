@@ -98,7 +98,7 @@ func (api *contactAPI) createInvite(w http.ResponseWriter, r *http.Request) {
 		writeContactError(w, err)
 		return
 	}
-	writeProtobuf(w, http.StatusCreated, contact.EncodeCreateInviteResponse(expiresAt))
+	writeProtobuf(w, http.StatusCreated, contact.EncodeCreateInviteResponse(expiresAt, request.CreationRevision))
 }
 
 func (api *contactAPI) redeemInvite(w http.ResponseWriter, r *http.Request) {

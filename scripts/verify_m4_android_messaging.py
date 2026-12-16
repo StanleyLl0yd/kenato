@@ -177,6 +177,9 @@ for fragment in (
     "client.newWebSocket(",
     "MessagingWssException(\"M4 WebSocket text frames are forbidden\")",
     "value.size > MESSAGING_MAX_WIRE_FRAME_BYTES",
+    "bytes.size > MESSAGING_MAX_WIRE_FRAME_BYTES",
+    "override fun onClosing(webSocket: WebSocket, code: Int, reason: String)",
+    'MessagingWssException("M4 WebSocket binary frame size is invalid")',
 ):
     require(socket_path, socket, fragment)
 for fragment in (
@@ -202,7 +205,13 @@ for fragment in (
     'serviceOrigin.scheme != "https"',
     "val receivedAt = nowEpochSeconds()",
     "MessagingProtocol.validateEnvelope(envelope, receivedAt)",
-    "inbound.handle(envelope, receivedAt)",
+    "inbound.handleWithAckExpiry(envelope, receivedAt)",
+    "val voiceExpiry = outcome.voiceExpiresAtEpochSeconds",
+    "if (voiceExpiry != envelope.expiresAtEpochSeconds)",
+    "val encoded = MessagingWire.encodeClientFrame(MessagingClientFrame(ack = ack))",
+    "val dispatchTime = nowEpochSeconds()",
+    "if (dispatchTime < receivedAt)",
+    "if (dispatchTime >= voiceExpiry) return",
     "recovery.expireOutboundIfDue(",
     "sentThisConnection.contains(key)",
     "ensureSendAcceptanceTimeout(socket)",
@@ -221,6 +230,9 @@ for fragment in (
     "ackRetryAttempts >= MAX_ACK_RETRY_ATTEMPTS",
     "M4 RETRY_LATER message id is ambiguous across durable work",
     "M4 RETRY_LATER does not match in-flight durable work",
+    "if (reconnectTicket !== ticket) return@synchronized",
+    "if (sendAcceptanceTicket !== ticket) return@synchronized",
+    "if (ackRetryTicket !== ticket) return@synchronized",
 ):
     require(wss_path, wss, fragment)
 
@@ -232,6 +244,10 @@ for fragment in (
     "history.matchesAuthenticatedInboundEnvelope",
     "history.importInboundPendingAck",
     "sessions.completeInboundMessageHandoff",
+    "override fun handleWithAckExpiry(",
+    "voice?.hasDurableDuplicate(envelope, receivedAtEpochSeconds)",
+    "voice!!.importCommittedHandoff(ownerIdentityId, handoff, receivedAtEpochSeconds)",
+    "MessagingInboundAckOutcome(",
 ):
     require("android/app/src/main/java/com/sl/kenato/messaging/MessagingInboundDelivery.kt", inbound, fragment)
 forbid(
@@ -276,7 +292,10 @@ recovery = read(recovery_path)
 for fragment in (
     "fun recoverOutbound(",
     "includeInbound = false",
-    "if (includeInbound) recoverInbound(ownerIdentityId, handoff)",
+    "if (includeInbound) recoverInbound(ownerIdentityId, handoff, nowEpochSeconds)",
+    "if (voice != null && verifiedVoiceAcks == null)",
+    "verifiedPendingLiveReceipts(ownerIdentityId, now)",
+    "verifier.importCommittedHandoff(ownerIdentityId, handoff, now)",
     "history.importInboundPendingAck",
     "history.importOutboundPendingAcceptance",
     "val wasExpired = before.deliveryState == ConversationHistoryStateCodec.DELIVERY_STATE_EXPIRED",
@@ -351,6 +370,18 @@ required_tests = {
         "authenticatedConnectionReplaysExactDurableSendAndPendingAck",
         "expiredRecoveredSendIsTerminalizedBeforeSocketQueueing",
         "reconnectBackoffIsBoundedAndStopsAfterEightAutomaticRetries",
+        "slowLiveVoiceImportCannotEnqueueAckAfterExpiry",
+        "liveVoiceAckMaySendWhenImportFinishesBeforeDeadline",
+        "liveVoiceAckWithRegressedClockFailsClosed",
+        "liveVoiceAckRejectsWrongExpiryMetadata",
+        "lateDuplicateVoiceReceiveNeverResendsExpiredAck",
+        "slowLegacyM4TextAckKeepsExistingSemantics",
+        "cancelledReconnectCannotConsumeNewReconnectSlot",
+        "cancelledSendTimeoutCannotRetireNewWorkOnSameSocket",
+        "cancelledAckRetryCannotClearNewConnectionCorrelation",
+    ),
+    "android/app/src/test/java/com/sl/kenato/messaging/MessagingTypedInboundDeliveryTest.kt": (
+        "authenticatedVoiceAckCarriesExpiryButTextAndLegacyDoNot",
     ),
     "android/app/src/test/java/com/sl/kenato/messaging/MessagingWssLiveFlushTest.kt": (
         "flushDurableWorkSendsNewlyStagedEnvelopeOnlyOncePerConnection",
@@ -380,6 +411,9 @@ required_tests = {
     ),
     "android/app/src/test/java/com/sl/kenato/messaging/MessagingWssSocketPolicyTest.kt": (
         "factoryOwnedClientDoesNotFollowRedirectsOrInstallInterceptors",
+        "remoteCloseImmediatelyNotifiesAndCancelsWithoutEchoingReason",
+        "invalidBinaryAndTextRejectBeforeDispatch",
+        "validBinaryStillReachesOriginalSocketListener",
     ),
     "android/app/src/test/java/com/sl/kenato/messaging/MessagingConversationServiceTest.kt": (
         "class MessagingConversationServiceTest",

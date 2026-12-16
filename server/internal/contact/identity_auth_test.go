@@ -20,7 +20,7 @@ func (s identityAuthStore) GetIdentity(context.Context, []byte) (StoredIdentity,
 	return StoredIdentity{EncodedBundle: bytes.Clone(s.encoded)}, nil
 }
 
-func (s identityAuthStore) CreateInvite(context.Context, [sha256.Size]byte, []byte, int64, int64) (int64, error) {
+func (s identityAuthStore) CreateInvite(context.Context, [sha256.Size]byte, []byte, uint64, int64, int64) (int64, error) {
 	return 0, errors.New("unexpected CreateInvite")
 }
 

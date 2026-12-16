@@ -21,10 +21,18 @@ internal interface SessionPickleKeyBackend {
     fun deleteWrappingKey()
 }
 
-internal class AndroidSessionPickleKeyBackend : SessionPickleKeyBackend {
+internal enum class SessionWrappingNamespace(val alias: String) {
+    LEGACY("com.sl.kenato.session.pickle-wrap.v1"),
+    EPOCH_BOUND("com.sl.kenato.session.pickle-wrap.v2"),
+}
+
+internal class AndroidSessionPickleKeyBackend(
+    namespace: SessionWrappingNamespace = SessionWrappingNamespace.LEGACY,
+) : SessionPickleKeyBackend {
+    private val wrappingAlias = namespace.alias
     private val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
 
-    override fun hasWrappingKey(): Boolean = keyStore.containsAlias(WRAPPING_ALIAS)
+    override fun hasWrappingKey(): Boolean = keyStore.containsAlias(wrappingAlias)
 
     override fun ensureWrappingKey() {
         if (hasWrappingKey()) {
@@ -35,7 +43,7 @@ internal class AndroidSessionPickleKeyBackend : SessionPickleKeyBackend {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             generator.init(
                 KeyGenParameterSpec.Builder(
-                    WRAPPING_ALIAS,
+                    wrappingAlias,
                     KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
                 )
                     .setKeySize(AES_KEY_SIZE_BITS)
@@ -110,8 +118,11 @@ internal class AndroidSessionPickleKeyBackend : SessionPickleKeyBackend {
 
     override fun deleteWrappingKey() {
         try {
-            if (keyStore.containsAlias(WRAPPING_ALIAS)) {
-                keyStore.deleteEntry(WRAPPING_ALIAS)
+            if (keyStore.containsAlias(wrappingAlias)) {
+                keyStore.deleteEntry(wrappingAlias)
+            }
+            if (keyStore.containsAlias(wrappingAlias)) {
+                throw SessionStateException("Session wrapping key deletion was not verified")
             }
         } catch (error: Exception) {
             throw SessionStateException("Unable to delete Android Keystore session wrapping key", error)
@@ -119,7 +130,7 @@ internal class AndroidSessionPickleKeyBackend : SessionPickleKeyBackend {
     }
 
     private fun wrappingKey(): SecretKey =
-        (keyStore.getKey(WRAPPING_ALIAS, null) as? SecretKey)
+        (keyStore.getKey(wrappingAlias, null) as? SecretKey)
             ?: throw SessionStateException("Android Keystore session wrapping key is unavailable")
 
     private fun validatePickleKey(pickleKey: ByteArray) {
@@ -136,7 +147,6 @@ internal class AndroidSessionPickleKeyBackend : SessionPickleKeyBackend {
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val WRAPPING_ALIAS = "com.sl.kenato.session.pickle-wrap.v1"
         const val AES_GCM = "AES/GCM/NoPadding"
         const val AES_KEY_SIZE_BITS = 256
         const val GCM_TAG_BITS = 128

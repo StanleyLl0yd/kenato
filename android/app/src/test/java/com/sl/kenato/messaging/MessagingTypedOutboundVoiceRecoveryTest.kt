@@ -75,6 +75,26 @@ class MessagingTypedOutboundVoiceRecoveryTest {
     }
 
     @Test
+    fun foregroundRecoveryRetiresOldUnsentVoiceWithoutRenewingRatchet() {
+        val f = Fixture()
+        var admitted = true
+        val coordinator = MessagingRecoveryCoordinator(
+            sessions = f.handoffs,
+            history = f.history,
+            clock = MessagingRecoveryClock { NOW },
+            outboundVoice = VoiceOutboundHandoffRecovery(f.handoffs) { signal ->
+                admitted && signal.messageId.contentEquals(MESSAGE_ID)
+            },
+        )
+        assertTrue(coordinator.recover(OWNER).outboundSends.single().requiresLiveVoiceAdmission)
+        assertFalse(coordinator.expireOutboundIfDue(OWNER, PEER, MESSAGE_ID, NOW))
+        admitted = false
+        assertTrue(coordinator.expireOutboundIfDue(OWNER, PEER, MESSAGE_ID, NOW))
+        assertTrue(f.handoffs.items.isEmpty())
+        assertTrue(f.history.currentState(OWNER)?.messages.isNullOrEmpty())
+    }
+
+    @Test
     fun ciphertextOwnerAndPeerSubstitutionsFailBeforeAnyEffect() {
         val f = Fixture()
         val original = MessagingWire.decodeEnvelope(f.handoff.encodedEnvelope)

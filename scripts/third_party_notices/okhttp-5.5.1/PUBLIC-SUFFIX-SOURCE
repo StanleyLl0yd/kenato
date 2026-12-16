@@ -1,0 +1,26 @@
+Public Suffix List — corresponding source for the OkHttp 5.5.1 Android database
+
+This data is subject to the Mozilla Public License, version 2.0. A copy
+of that license and the upstream Public Suffix List notice accompany
+this document.
+
+The corresponding source form of the compiled database is available
+without charge at the following immutable OkHttp revision:
+https://github.com/lysine-dev/okhttp/blob/be5151ac3b63d3db405b9dbb62632c36cc6a657e/okhttp/src/jvmTest/resources/okhttp3/internal/publicsuffix/public_suffix_list.dat
+
+Source data: 317157 bytes
+SHA-256: 986879fc41f0a5cc65f5e7d88fa68f6f0d9c366bb620418b8b8045f61a134077
+The file identifies Public Suffix List commit
+bf32ba1ae6228a185ebf297d636f1c6541149c45 (2024-11-26_09-06-27_UTC).
+
+The upstream conversion program is available at:
+https://github.com/lysine-dev/okhttp/blob/be5151ac3b63d3db405b9dbb62632c36cc6a657e/okhttp/src/jvmTest/kotlin/okhttp3/internal/publicsuffix/PublicSuffixListGenerator.kt
+
+Upstream Android asset: PublicSuffixDatabase.list (132737 bytes)
+SHA-256: c75ab827afd7ffff59a51b14729c25dbfc3b45237eb40ccf02bec7b7d44304a4
+https://github.com/lysine-dev/okhttp/blob/be5151ac3b63d3db405b9dbb62632c36cc6a657e/okhttp/src/androidMain/assets/PublicSuffixDatabase.list
+
+Kenato uses the selected, unmodified OkHttp Android runtime artifact.
+The package verifier checks the shipped database against the exact
+upstream asset. The source URLs identify the version-specific data and
+conversion code; the current live Public Suffix List can differ.

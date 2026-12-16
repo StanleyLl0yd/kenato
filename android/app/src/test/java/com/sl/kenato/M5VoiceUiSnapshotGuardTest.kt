@@ -1,10 +1,81 @@
 package com.sl.kenato
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class M5VoiceUiSnapshotGuardTest {
+    @Test
+    fun blockedCandidateRequiresSetupWithoutChangingDefaultMessagingNavigation() {
+        val ready = M45AcceptanceUiState()
+        assertFalse(M5VoiceUiSnapshotGuard.requiresStorageSetup(true, ready))
+        for (status in com.sl.kenato.session.M5SessionSetupStatus.entries) {
+            val state = ready.copy(sessionSetupStatus = status)
+            assertEquals(status != com.sl.kenato.session.M5SessionSetupStatus.READY,
+                M5VoiceUiSnapshotGuard.requiresStorageSetup(true, state))
+            assertFalse(M5VoiceUiSnapshotGuard.requiresStorageSetup(false, state))
+        }
+        assertEquals(true, M5VoiceUiSnapshotGuard.requiresStorageSetup(true, ready.copy(storageUnavailable = true)))
+        assertEquals(true, M5VoiceUiSnapshotGuard.requiresStorageSetup(true, ready.copy(recoveryRestartRequired = true)))
+        assertFalse(M5VoiceUiSnapshotGuard.requiresStorageSetup(false, ready.copy(storageUnavailable = true)))
+    }
+
+    @Test
+    fun photoDecodeCannotRestoreQrAfterStorageLossNavigationOrReplacement() {
+        val ready = M45AcceptanceUiState()
+        fun admitted(state: M45AcceptanceUiState, contacts: Boolean = true, same: Boolean = true) =
+            M5VoiceUiSnapshotGuard.mayApplyPhotoResult(true, state, contacts, same)
+        assertEquals(true, admitted(ready))
+        assertFalse(admitted(ready, contacts = false))
+        assertFalse(admitted(ready, same = false))
+        assertFalse(admitted(ready.copy(storageUnavailable = true)))
+        assertFalse(admitted(ready.copy(recoveryRestartRequired = true)))
+        for (status in com.sl.kenato.session.M5SessionSetupStatus.entries) {
+            assertEquals(status == com.sl.kenato.session.M5SessionSetupStatus.READY,
+                admitted(ready.copy(sessionSetupStatus = status)))
+        }
+        // Default M4 navigation remains available; stale selections are still fenced.
+        assertEquals(true, M5VoiceUiSnapshotGuard.mayApplyPhotoResult(
+            false, ready.copy(storageUnavailable = true), true, true,
+        ))
+        assertFalse(M5VoiceUiSnapshotGuard.mayApplyPhotoResult(false, ready, true, false))
+    }
+
+    @Test
+    fun storageLossRedactsPrivateSnapshotButPreservesUiAndResetFences() {
+        val current = M45AcceptanceUiState(
+            serviceOrigin = "https://example.test",
+            identityId = "owner",
+            pendingInvites = listOf("invite"),
+            contacts = listOf(M45UiContact("local", "peer")),
+            selectedPeerIdentityId = "peer",
+            diagnostics = listOf("event"),
+            voiceChallengeQr = "challenge",
+            voiceProofQr = "proof",
+            voiceCapabilityConfirmed = true,
+            voiceUiEpoch = 7L,
+            voiceConsentResetEpoch = 3L,
+            busy = true,
+        )
+        val unavailable = M5VoiceUiSnapshotGuard.storageUnavailable(current, "lease unavailable")
+        assertEquals(M45AcceptanceUiState(
+            voiceUiEpoch = 7L,
+            voiceConsentResetEpoch = 3L,
+            busy = true,
+            storageUnavailable = true,
+            messagingState = com.sl.kenato.messaging.MessagingWssState.FAILED,
+            error = "lease unavailable",
+        ), unavailable)
+        val recovered = M5VoiceUiSnapshotGuard.redactStaleProofs(
+            unavailable.copy(busy = false), current.copy(busy = false), foreground = true,
+        )
+        assertFalse(recovered.storageUnavailable)
+        assertEquals("owner", recovered.identityId)
+        assertNull(recovered.voiceChallengeQr)
+        assertNull(recovered.voiceProofQr)
+    }
+
     @Test
     fun unavailableOrCorruptedVoiceConsentCannotBlockTextScreen() {
         assertEquals(true, M5VoiceUiSnapshotGuard.confirmedOrUnavailable { true })

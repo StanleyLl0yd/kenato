@@ -6,7 +6,7 @@ Implementation review updated: 2026-09-14
 
 ## Context
 
-ADR 0009 selects vodozemac 0.10.0 Olm as the reviewed M3 asynchronous session engine while retaining the existing Kenato ECDSA P-256 identity as the sole contact trust anchor. M2 already provides invite-only creator/redeemer establishment, authenticated public P-256 identity bundles, a 24-hour single-use invite token, and local peer identity pinning.
+At initial M3 acceptance, ADR 0009 selected vodozemac 0.10.0 Olm (subsequently upgraded to 0.11.2 under the security amendment to ADR 0009) as the reviewed M3 asynchronous session engine while retaining the existing Kenato ECDSA P-256 identity as the sole contact trust anchor. M2 already provides invite-only creator/redeemer establishment, authenticated public P-256 identity bundles, a 24-hour single-use invite token, and local peer identity pinning.
 
 M3 needs a narrow server-assisted bootstrap so the invite redeemer can establish an Olm session asynchronously without public user lookup, without handing private key material to the server, and without introducing M4 WebSocket routing or offline messaging.
 

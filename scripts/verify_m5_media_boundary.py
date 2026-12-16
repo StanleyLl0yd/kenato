@@ -31,9 +31,23 @@ FORBIDDEN_SOURCE = re.compile(
     r"(?m)^\s*(?:import|package)\s+(?:org\.webrtc|livekit\.org\.webrtc)\b"
     r"|(?i:libjingle_peerconnection_so|System\.loadLibrary\s*\(\s*\"jingle)"
 )
+M160_SOURCE = "android/app/src/m160Voice/java/com/sl/kenato/call/M160VoiceMedia.kt"
+M160_MANIFEST = "android/app/src/m160Voice/AndroidManifest.xml"
+M160_BUILD_MARKERS = (
+    'val m160Aar = providers.gradleProperty("kenatoM160Aar")',
+    'check(!m160Enabled || !hasAnyReleaseSigning)',
+    'create("m160Voice")',
+    'applicationIdSuffix = ".m160voice"',
+    'if (m160Enabled) variant.enable = variant.buildType == "m160Voice"',
+    'add("m160VoiceImplementation", files(m160Aar))',
+    'f0d73775635533d55644e2ff9d5d21162f2d61f18717756a6ab5436339c0235e',
+    'dependsOn(verifyM160Artifact)',
+)
 FORBIDDEN_PERMISSIONS = {
     "android.permission.RECORD_AUDIO",
     "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.CAMERA",
+    "android.permission.FOREGROUND_SERVICE_CAMERA",
 }
 
 
@@ -85,8 +99,19 @@ def inspect(snapshot: dict[str, bytes]) -> list[str]:
         if name not in snapshot:
             errors.append(f"{name}: required boundary input missing")
 
+    # Owner-directed integration exception is limited to the separate ARM64 candidate.
+    # Default production/release source and signing boundary remain fail-closed.
+    build = snapshot.get("android/app/build.gradle.kts", b"").decode("utf-8", errors="replace")
+    candidate_present = M160_SOURCE in snapshot or M160_MANIFEST in snapshot or "kenatoM160Aar" in build
+    candidate_valid = (
+        M160_SOURCE in snapshot and M160_MANIFEST in snapshot and
+        all(marker in build for marker in M160_BUILD_MARKERS)
+    )
+    if candidate_present and not candidate_valid:
+        errors.append("M160 candidate: incomplete pinned variant or release isolation")
+
     for path, raw in sorted(snapshot.items()):
-        if path.endswith((".aar", ".jar", ".so")) and path.startswith("android/app/src/"):
+        if path.lower().endswith((".aar", ".jar", ".so")) and path.startswith("android/app/src/"):
             errors.append(f"{path}: vendored Android native/JAR/AAR binary requires review")
             continue
         if path.endswith(("AndroidManifest.xml",)) and path.startswith("android/app/src/"):
@@ -103,18 +128,24 @@ def inspect(snapshot: dict[str, bytes]) -> list[str]:
             for node in root.iter():
                 if node.tag.startswith("uses-permission"):
                     permission = node.attrib.get(ANDROID_NAME)
-                    if permission in FORBIDDEN_PERMISSIONS:
-                        errors.append(f"{path}: unapproved microphone permission {permission}")
+                    if permission in FORBIDDEN_PERMISSIONS and not (
+                        candidate_valid and path == M160_MANIFEST and
+                        permission == "android.permission.RECORD_AUDIO"
+                    ):
+                        kind = "camera" if permission.endswith("CAMERA") else "microphone"
+                        errors.append(f"{path}: unapproved {kind} permission {permission}")
                 foreground = node.attrib.get(ANDROID_FGS, "")
-                if "microphone" in {item.strip() for item in foreground.split("|")}:
-                    errors.append(f"{path}: unapproved microphone foreground service")
+                for kind in {item.strip() for item in foreground.split("|")} & {"microphone", "camera"}:
+                    errors.append(f"{path}: unapproved {kind} foreground service")
             continue
 
         if path.endswith((".gradle", ".gradle.kts", "libs.versions.toml")):
             if FORBIDDEN_BUILD.search(raw.decode("utf-8", errors="replace")):
                 errors.append(f"{path}: production WebRTC/media dependency or plugin needs M5 approval")
         if path.startswith("android/app/src/") and path.endswith((".java", ".kt")):
-            if FORBIDDEN_SOURCE.search(raw.decode("utf-8", errors="replace")):
+            if FORBIDDEN_SOURCE.search(raw.decode("utf-8", errors="replace")) and not (
+                candidate_valid and path == M160_SOURCE
+            ):
                 errors.append(f"{path}: production WebRTC/JNI source needs M5 approval")
 
     for path, command in WIRES.items():
@@ -138,7 +169,7 @@ def main() -> int:
         for error in errors:
             print("M5 MEDIA BOUNDARY FAIL:", error, file=sys.stderr)
         return 1
-    print("M5 media boundary OK: no known WebRTC activation or microphone additions in reviewed sources")
+    print("M5 media boundary OK: production media blocked; only the pinned M160 candidate is permitted")
     print("Scope: source-only tripwire, not a resolved dependency, merged-manifest or CVE approval")
     return 0
 
