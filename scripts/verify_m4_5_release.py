@@ -108,13 +108,15 @@ if publisher:
             "scripts/publish_android_release.sh: release publication must remain create -> upload -> verify draft -> publish -> verify published"
         )
 
-require("Makefile", "python3 scripts/verify_m4_5_release.py", "python3 scripts/test_publish_android_release.py")
+require("Makefile", "python3 scripts/verify_m4_5_release.py", "python3 scripts/test_publish_android_release.py",
+        "python3 scripts/test_verify_aab_signatures.py")
 require(
     ".github/workflows/release-android.yml",
     'branches:\n      - main',
     'android/app/build.gradle.kts',
     '.github/workflows/release-android.yml',
     'scripts/publish_android_release.sh',
+    'scripts/VerifyAabSignatures.java',
     'RELEASE_TAG="v$version_name"',
     'test "$GITHUB_SHA" = "$(git rev-parse refs/remotes/origin/main)"',
     'required_workflows=("CI" "Security and Quality" "Gitleaks" "CodeQL")',
@@ -130,6 +132,7 @@ require(
     "keytool -list",
     "apksigner\" verify --verbose --print-certs",
     "jarsigner -verify",
+    'java scripts/VerifyAabSignatures.java "$source_aab" "$expected"',
     "sha256sum --check",
     "actions/attest@",
     "actions/download-artifact@",
