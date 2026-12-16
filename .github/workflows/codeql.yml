@@ -19,7 +19,7 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.language == 'java-kotlin' && 350 || 45 }}
     env:
       CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: "true"
     permissions:
@@ -50,6 +50,10 @@ jobs:
         with:
           go-version: "1.27.5"
           cache: false
+
+      - name: Build exact controlled WebRTC ARM64
+        if: matrix.language == 'java-kotlin'
+        uses: ./.github/actions/build-controlled-webrtc
 
       - name: Set up JDK 25
         if: matrix.language == 'java-kotlin'
@@ -121,13 +125,9 @@ jobs:
           set -euo pipefail
           ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks \
             -PkenatoM5StorageProbe=true :android:app:assembleM5StorageProbe
-          aar="$RUNNER_TEMP/kenato-codeql-m160.aar"
-          trap 'rm -f "$aar"' EXIT
-          curl --fail --show-error --silent --location --retry 2 --max-time 180 \
-            https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m160.8195.0.0/libwebrtc.aar \
-            --output "$aar"
-          test "$(wc -c < "$aar")" -eq 14972622
-          echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
+          aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-ndk.aar"
+          trap 'rm -f -- "$aar" android/app/build/outputs/apk/m160Voice/app-m160Voice.apk' EXIT
+          python3 scripts/verify_controlled_m160_candidate.py "$aar"
           ./gradlew --no-daemon --stacktrace --no-build-cache --rerun-tasks \
             "-PkenatoM160Aar=$aar" :android:app:assembleM160Voice
 

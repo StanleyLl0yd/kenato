@@ -66,6 +66,15 @@ func InvitePayload(creatorIdentityID, inviteToken []byte) ([]byte, error) {
 	return payload, nil
 }
 
+func InviteCreationPayload(creatorIdentityID, inviteToken []byte, revision uint64) ([]byte, error) {
+	if len(creatorIdentityID) != IdentityIDBytes || len(inviteToken) != InviteTokenBytes || revision == 0 || revision > 1<<63-1 {
+		return nil, ErrInvalidInvite
+	}
+	payload := append([]byte("KENATO-INVITE-CREATE-V1\x00"), creatorIdentityID...)
+	payload = append(payload, inviteToken...)
+	return appendUint64(payload, revision), nil
+}
+
 func RedemptionPayload(creatorIdentityID, redeemerIdentityID, inviteToken []byte) ([]byte, error) {
 	if len(creatorIdentityID) != IdentityIDBytes || len(redeemerIdentityID) != IdentityIDBytes || len(inviteToken) != InviteTokenBytes {
 		return nil, ErrInvalidInvite

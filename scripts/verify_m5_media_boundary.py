@@ -40,12 +40,14 @@ M160_BUILD_MARKERS = (
     'applicationIdSuffix = ".m160voice"',
     'if (m160Enabled) variant.enable = variant.buildType == "m160Voice"',
     'add("m160VoiceImplementation", files(m160Aar))',
-    '64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5',
+    'f0d73775635533d55644e2ff9d5d21162f2d61f18717756a6ab5436339c0235e',
     'dependsOn(verifyM160Artifact)',
 )
 FORBIDDEN_PERMISSIONS = {
     "android.permission.RECORD_AUDIO",
     "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+    "android.permission.CAMERA",
+    "android.permission.FOREGROUND_SERVICE_CAMERA",
 }
 
 
@@ -130,10 +132,11 @@ def inspect(snapshot: dict[str, bytes]) -> list[str]:
                         candidate_valid and path == M160_MANIFEST and
                         permission == "android.permission.RECORD_AUDIO"
                     ):
-                        errors.append(f"{path}: unapproved microphone permission {permission}")
+                        kind = "camera" if permission.endswith("CAMERA") else "microphone"
+                        errors.append(f"{path}: unapproved {kind} permission {permission}")
                 foreground = node.attrib.get(ANDROID_FGS, "")
-                if "microphone" in {item.strip() for item in foreground.split("|")}:
-                    errors.append(f"{path}: unapproved microphone foreground service")
+                for kind in {item.strip() for item in foreground.split("|")} & {"microphone", "camera"}:
+                    errors.append(f"{path}: unapproved {kind} foreground service")
             continue
 
         if path.endswith((".gradle", ".gradle.kts", "libs.versions.toml")):

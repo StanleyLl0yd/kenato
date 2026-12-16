@@ -76,14 +76,14 @@ check(!hasAnyReleaseSigning || hasReleaseSigning) {
     "Release signing configuration is incomplete; set all four Kenato release-signing variables or none"
 }
 
-// The owner selected the exact M160 ARM64 dependency for foreground voice integration.
+// Exact controlled M160 ARM64 candidate; use only in the isolated compile-only variant.
 // Until the runtime and physical gates pass, this is a distinct unsigned-for-release app variant.
 val m160Aar = providers.gradleProperty("kenatoM160Aar").orNull?.let { file(it) }
 val m160Enabled = m160Aar != null
 check(!m160Enabled || !hasAnyReleaseSigning) { "M160 candidate cannot access release signing" }
 check(!m160Enabled || providers.gradleProperty("kenatoM5StorageProbe").orNull != "true")
-val m160ExpectedSha = "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5"
-val m160ExpectedSize = 14972622L
+val m160ExpectedSha = "f0d73775635533d55644e2ff9d5d21162f2d61f18717756a6ab5436339c0235e"
+val m160ExpectedSize = 15463471L
 val m160NoticePath = layout.buildDirectory.dir("generated/m160VoiceAssets").get().asFile.absolutePath
 
 android {
@@ -237,12 +237,12 @@ if (m160Aar != null) {
             }
             ZipFile(source).use { zip ->
                 val entries = zip.entries().asSequence().filter { it.name == "META-INF/NOTICE" }.toList()
-                check(entries.size == 1 && entries.single().size == 202764L)
-                val notice = zip.getInputStream(entries.single()).use { it.readNBytes(202765) }
-                check(notice.size == 202764)
+                check(entries.size == 1 && entries.single().size == 887912L)
+                val notice = zip.getInputStream(entries.single()).use { it.readNBytes(887913) }
+                check(notice.size == 887912)
                 val noticeSha = MessageDigest.getInstance("SHA-256").digest(notice)
                     .joinToString("") { "%02x".format(it.toInt() and 255) }
-                check(noticeSha == "5a1e540270fef7b87844cc78d198025f9943f1d46bb5f356cd79cf158a7c0ef1")
+                check(noticeSha == "dc2be4d1c5a6c2051cd0857fc8f01cd7cc261b011132e8802fe48950c349e8e1")
                 val target = File(noticeRoot, "kenato/licenses/m160/NOTICE.txt")
                 check(target.parentFile.isDirectory || target.parentFile.mkdirs())
                 target.writeBytes(notice)

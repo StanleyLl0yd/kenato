@@ -102,11 +102,20 @@ func TestInviteRequestWireDecoding(t *testing.T) {
 	var encoded []byte
 	encoded = appendUint32Field(encoded, 1, ProtocolVersion)
 	encoded = appendBytesField(encoded, 2, encodedInvite)
+	if _, err := DecodeCreateInviteRequest(encoded); !errors.Is(err, ErrMalformedWire) {
+		t.Fatalf("legacy creation request error=%v", err)
+	}
+	creation := signedCreationRequest(t, creator, creatorKey, invite)
+	encoded = appendUint64Field(encoded, 3, creation.CreationRevision)
+	encoded = appendBytesField(encoded, 4, creation.CreationSignature)
 	request, err := DecodeCreateInviteRequest(encoded)
 	if err != nil {
 		t.Fatalf("DecodeCreateInviteRequest: %v", err)
 	}
-	if !reflect.DeepEqual(request.Invite, invite) {
+	if !reflect.DeepEqual(request, creation) {
 		t.Fatal("decoded invite request mismatch")
+	}
+	if _, err := DecodeCreateInviteRequest(appendUint64Field(encoded, 3, 1)); !errors.Is(err, ErrMalformedWire) {
+		t.Fatalf("duplicate creation revision error=%v", err)
 	}
 }

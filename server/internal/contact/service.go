@@ -66,7 +66,7 @@ type ClaimResult struct {
 type Store interface {
 	PublishIdentity(context.Context, PublicationRecord) (uint64, error)
 	GetIdentity(context.Context, []byte) (StoredIdentity, error)
-	CreateInvite(context.Context, [sha256.Size]byte, []byte, int64, int64) (int64, error)
+	CreateInvite(context.Context, [sha256.Size]byte, []byte, uint64, int64, int64) (int64, error)
 	RedeemInvite(context.Context, RedeemRecord) (RedeemResult, error)
 	ClaimInvite(context.Context, ClaimRecord) (ClaimResult, error)
 }
@@ -110,6 +110,9 @@ func (s *Service) CreateInvite(ctx context.Context, request CreateInviteRequest)
 	if err := VerifyInviteDescriptor(request.Invite, creator.IdentityPublicKey); err != nil {
 		return 0, err
 	}
+	if err := VerifyInviteCreationProof(request.Invite, request.CreationRevision, request.CreationSignature, creator.IdentityPublicKey); err != nil {
+		return 0, err
+	}
 	tokenHash, err := InviteTokenHash(request.Invite.InviteToken)
 	if err != nil {
 		return 0, err
@@ -120,7 +123,7 @@ func (s *Service) CreateInvite(ctx context.Context, request CreateInviteRequest)
 		return 0, err
 	}
 	expiresAt := now + int64(InviteLifetime/time.Second)
-	return s.store.CreateInvite(ctx, tokenHash, request.Invite.CreatorIdentityID, now, expiresAt)
+	return s.store.CreateInvite(ctx, tokenHash, request.Invite.CreatorIdentityID, request.CreationRevision, now, expiresAt)
 }
 
 func (s *Service) RedeemInvite(ctx context.Context, request RedeemInviteRequest) (PublicIdentityBundle, int64, error) {

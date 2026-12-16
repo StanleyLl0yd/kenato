@@ -108,6 +108,23 @@ class BoundaryTests(unittest.TestCase):
         )
         self.assertTrue(any("M160 candidate" in e for e in gate.inspect(state)))
 
+    def test_m160_candidate_cannot_request_camera(self):
+        state = baseline()
+        state[gate.M160_SOURCE] = b"import org.webrtc.PeerConnection\n"
+        state["android/app/build.gradle.kts"] = "\n".join(gate.M160_BUILD_MARKERS).encode()
+        for name in ("CAMERA", "FOREGROUND_SERVICE_CAMERA"):
+            state[gate.M160_MANIFEST] = (
+                b'<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+                + f'<uses-permission android:name="android.permission.{name}"/>'.encode()
+                + b'</manifest>'
+            )
+            self.assertTrue(any("camera permission" in e for e in gate.inspect(state)))
+        state[gate.M160_MANIFEST] = (
+            b'<manifest xmlns:android="http://schemas.android.com/apk/res/android">'
+            b'<application><service android:foregroundServiceType="camera"/></application></manifest>'
+        )
+        self.assertTrue(any("camera foreground service" in e for e in gate.inspect(state)))
+
     def test_bad_manifest_and_entity_declaration_fail(self):
         for raw in (b"<manifest>", b'<!DOCTYPE a [ <!ENTITY x "something"> ]><manifest/>'):
             state = baseline()

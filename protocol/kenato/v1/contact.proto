@@ -53,11 +53,14 @@ message InviteDescriptor {
 message CreateInviteRequest {
   uint32 protocol_version = 1;
   InviteDescriptor invite = 2;
+  uint64 creation_revision = 3;
+  bytes creation_signature = 4;
 }
 
 message CreateInviteResponse {
   uint32 protocol_version = 1;
   int64 expires_at_unix_seconds = 2;
+  uint64 creation_revision = 3;
 }
 
 // redemption_signature proves that redeemer_identity_id intentionally

@@ -8,7 +8,7 @@ import java.net.URI
 internal interface ContactTransport {
     fun publishIdentity(bundle: M2PublicIdentityBundle): Long
 
-    fun createInvite(invite: M2InviteDescriptor): Long
+    fun createInvite(invite: M2InviteDescriptor, revision: Long, creationSignature: ByteArray): Long
 
     fun redeemInvite(
         invite: M2InviteDescriptor,
@@ -38,13 +38,17 @@ internal class HttpContactTransport(baseUri: URI) : ContactTransport {
         return ContactWire.decodePublishIdentityResponse(response).acceptedRevision
     }
 
-    override fun createInvite(invite: M2InviteDescriptor): Long {
+    override fun createInvite(invite: M2InviteDescriptor, revision: Long, creationSignature: ByteArray): Long {
         val response = post(
             path = "/v1/invites",
-            body = ContactWire.encodeCreateInviteRequest(invite),
+            body = ContactWire.encodeCreateInviteRequest(invite, revision, creationSignature),
             expectedStatus = HttpURLConnection.HTTP_CREATED,
         )
-        return ContactWire.decodeCreateInviteResponse(response).expiresAtEpochSeconds
+        val decoded = ContactWire.decodeCreateInviteResponse(response)
+        if (decoded.creationRevision != revision) {
+            throw ContactProtocolException("Server did not acknowledge the invite creation revision")
+        }
+        return decoded.expiresAtEpochSeconds
     }
 
     override fun redeemInvite(

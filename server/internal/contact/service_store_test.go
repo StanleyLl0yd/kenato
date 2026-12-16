@@ -46,14 +46,15 @@ func TestSQLiteServiceInviteLifecycle(t *testing.T) {
 
 	token := deterministicToken(1)
 	invite := signedInvite(t, creator, creatorKey, token)
-	expiresAt, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite})
+	request := signedCreationRequest(t, creator, creatorKey, invite)
+	expiresAt, err := service.CreateInvite(ctx, request)
 	if err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
 	if expiresAt != now.Unix()+int64(InviteLifetime/time.Second) {
 		t.Fatalf("expires_at=%d", expiresAt)
 	}
-	if retryExpiry, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil || retryExpiry != expiresAt {
+	if retryExpiry, err := service.CreateInvite(ctx, request); err != nil || retryExpiry != expiresAt {
 		t.Fatalf("idempotent create: expires=%d err=%v", retryExpiry, err)
 	}
 
@@ -107,6 +108,9 @@ func TestSQLiteServiceInviteLifecycle(t *testing.T) {
 	}); !errors.Is(err, ErrInviteNotFound) {
 		t.Fatalf("claimed invite state was retained: %v", err)
 	}
+	if _, err := service.CreateInvite(ctx, request); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("claimed invite creation replay error=%v", err)
+	}
 }
 
 func TestSQLiteServiceRejectsSecondRedeemer(t *testing.T) {
@@ -120,7 +124,7 @@ func TestSQLiteServiceRejectsSecondRedeemer(t *testing.T) {
 	mustPublish(t, ctx, service, creator)
 	token := deterministicToken(3)
 	invite := signedInvite(t, creator, creatorKey, token)
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil {
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, invite)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,7 +151,8 @@ func TestSQLiteServiceInviteExpiry(t *testing.T) {
 	mustPublish(t, ctx, service, creator)
 	token := deterministicToken(4)
 	invite := signedInvite(t, creator, creatorKey, token)
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil {
+	request := nextCreationRequest(t, ctx, service, creator, creatorKey, invite)
+	if _, err := service.CreateInvite(ctx, request); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,6 +161,9 @@ func TestSQLiteServiceInviteExpiry(t *testing.T) {
 	now = now.Add(InviteLifetime)
 	if _, _, err := service.RedeemInvite(ctx, RedeemInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite, RedeemerBundle: redeemer, RedemptionSignature: proof}); !errors.Is(err, ErrInviteExpired) {
 		t.Fatalf("expired redemption error=%v", err)
+	}
+	if _, err := service.CreateInvite(ctx, request); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("expired invite creation replay error=%v", err)
 	}
 }
 
@@ -203,13 +211,64 @@ func TestSQLiteServiceInviteQuota(t *testing.T) {
 
 	for i := 0; i < MaxActiveInvitesPerIdentity; i++ {
 		invite := signedInvite(t, creator, creatorKey, deterministicToken(byte(i+10)))
-		if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil {
+		if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, invite)); err != nil {
 			t.Fatalf("create invite %d: %v", i, err)
 		}
 	}
 	extra := signedInvite(t, creator, creatorKey, deterministicToken(99))
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: extra}); !errors.Is(err, ErrCapacity) {
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, extra)); !errors.Is(err, ErrCapacity) {
 		t.Fatalf("quota error=%v", err)
+	}
+}
+
+func TestSQLiteServiceInviteCreationProofAndPersistentRevision(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "kenato-test.db")
+	now := time.Unix(2_000_000_000, 0).UTC()
+	store := openTestSQLiteStore(t, ctx, path)
+	service := newServiceWithClock(store, func() time.Time { return now })
+	creator, key := newSignedBundle(t, 0)
+	mustPublish(t, ctx, service, creator)
+	invite := signedInvite(t, creator, key, deterministicToken(90))
+	request := signedCreationRequest(t, creator, key, invite)
+	other := signedInvite(t, creator, key, deterministicToken(91))
+
+	legacy := request
+	legacy.CreationRevision = 0
+	legacy.CreationSignature = nil
+	qrOnly := request
+	qrOnly.CreationSignature = invite.InviteSignature
+	wrongRevision := request
+	wrongRevision.CreationRevision++
+	wrongToken := request
+	wrongToken.Invite = other
+	for _, invalid := range []CreateInviteRequest{legacy, qrOnly, wrongRevision, wrongToken} {
+		if _, err := service.CreateInvite(ctx, invalid); !errors.Is(err, ErrInvalidInvite) {
+			t.Fatalf("invalid creation proof error=%v", err)
+		}
+	}
+	if _, err := service.CreateInvite(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateInvite(ctx, signedCreationRequest(t, creator, key, other)); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("second invite on the same revision error=%v", err)
+	}
+	now = now.Add(InviteLifetime)
+	if removed, err := store.PruneExpiredInvites(ctx, now); err != nil || removed != 1 {
+		t.Fatalf("prune expired invite: removed=%d err=%v", removed, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store = openTestSQLiteStore(t, ctx, path)
+	defer store.Close()
+	service = newServiceWithClock(store, func() time.Time { return now })
+	if _, err := service.CreateInvite(ctx, request); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("reopened store accepted retired creation revision: %v", err)
+	}
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, key, other)); err != nil {
+		t.Fatalf("new revision rejected: %v", err)
 	}
 }
 
@@ -248,6 +307,32 @@ func signedInvite(t *testing.T, creator PublicIdentityBundle, creatorKey *ecdsa.
 		InviteToken:       bytes.Clone(token),
 		InviteSignature:   signPayload(t, creatorKey, payload),
 	}
+}
+
+func signedCreationRequest(t *testing.T, creator PublicIdentityBundle, key *ecdsa.PrivateKey, invite InviteDescriptor) CreateInviteRequest {
+	t.Helper()
+	payload, err := InviteCreationPayload(creator.IdentityID, invite.InviteToken, creator.PublicationRevision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return CreateInviteRequest{
+		ProtocolVersion:   ProtocolVersion,
+		Invite:            invite,
+		CreationRevision:  creator.PublicationRevision,
+		CreationSignature: signPayload(t, key, payload),
+	}
+}
+
+func nextCreationRequest(t *testing.T, ctx context.Context, service *Service, creator PublicIdentityBundle, key *ecdsa.PrivateKey, invite InviteDescriptor) CreateInviteRequest {
+	t.Helper()
+	current, err := service.loadIdentity(ctx, creator.IdentityID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.PublicationRevision++
+	resignPublication(t, &current, key)
+	mustPublish(t, ctx, service, current)
+	return signedCreationRequest(t, current, key, invite)
 }
 
 func signedRedemption(t *testing.T, creatorID []byte, redeemer PublicIdentityBundle, redeemerKey *ecdsa.PrivateKey, token []byte) []byte {

@@ -64,14 +64,14 @@ internal class ContactLocalState(
     private var commitUncertain = false
 
     @Synchronized
-    fun reservePublication(ownerIdentityId: ByteArray, materialHash: ByteArray): PublicationReservation {
+    fun reservePublication(ownerIdentityId: ByteArray, materialHash: ByteArray, forceRevision: Boolean = false): PublicationReservation {
         requireOwner(ownerIdentityId)
         if (materialHash.size != 32) {
             throw ContactStateException("Publication material hash is invalid")
         }
         val state = load(ownerIdentityId)
         val current = state.publication
-        if (current != null && MessageDigest.isEqual(current.materialHash, materialHash)) {
+        if (!forceRevision && current != null && MessageDigest.isEqual(current.materialHash, materialHash)) {
             return current.copy(materialHash = current.materialHash.copyOf())
         }
         val nextRevision = when {

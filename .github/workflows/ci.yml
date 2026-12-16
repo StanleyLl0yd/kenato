@@ -16,7 +16,7 @@ jobs:
   android:
     name: Android
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 350
     permissions:
       contents: read
     steps:
@@ -109,6 +109,9 @@ jobs:
       - name: Verify Gradle Wrapper JAR
         run: echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
 
+      - name: Build exact controlled WebRTC ARM64
+        uses: ./.github/actions/build-controlled-webrtc
+
       - name: Set up JDK 25
         uses: actions/setup-java@dd06d9cba3e5552c54d9f8ea23572deb30010f7c # v6.0.0
         with:
@@ -195,58 +198,25 @@ jobs:
 
       - name: Compile Kenato foreground M160 voice integration
         run: |
-          aar="$RUNNER_TEMP/kenato-m160.aar"
-          curl --fail --show-error --silent --location --retry 2 --max-time 180 \
-            https://github.com/shiguredo-webrtc-build/webrtc-build/releases/download/m160.8195.0.0/libwebrtc.aar \
-            --output "$aar"
-          test "$(wc -c < "$aar")" -eq 14972622
-          echo "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5  $aar" | sha256sum -c -
+          set -euo pipefail
+          aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-ndk.aar"
+          apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
+          trap 'rm -f -- "$aar" "$apk"' EXIT
+          python3 scripts/verify_controlled_m160_candidate.py "$aar"
           ./gradlew --no-daemon --stacktrace "-PkenatoM160Aar=$aar" \
             :android:app:assembleM160Voice :android:app:lintM160Voice
           ./gradlew --no-daemon --no-configuration-cache -I scripts/report_android_runtime_licenses.gradle \
             "-PkenatoM160Aar=$aar" -PkenatoLicenseConfiguration=m160VoiceRuntimeClasspath \
             :android:app:kenatoReportRuntimeLicenses
-          apk=android/app/build/outputs/apk/m160Voice/app-m160Voice.apk
-          aapt="$ANDROID_HOME/build-tools/37.0.0/aapt2"
-          test -f "$apk"
-          "$aapt" dump badging "$apk" | grep -F "package: name='com.sl.kenato.m160voice'"
-          "$aapt" dump permissions "$apk" > "$RUNNER_TEMP/m160-permissions.txt"
-          grep -F android.permission.RECORD_AUDIO "$RUNNER_TEMP/m160-permissions.txt"
-          if grep -F android.permission.FOREGROUND_SERVICE_MICROPHONE "$RUNNER_TEMP/m160-permissions.txt"; then exit 1; fi
-          python3 - "$apk" "$aar" android/app/build/outputs/apk/debug/app-debug.apk <<'PY'
-          import hashlib
-          import sys
-          import zipfile
-          with zipfile.ZipFile(sys.argv[1]) as candidate, zipfile.ZipFile(sys.argv[2]) as vendor, zipfile.ZipFile(sys.argv[3]) as baseline:
-              names = [n for n in candidate.namelist() if n.startswith("lib/") and n.endswith(".so")]
-              prefix = "lib/arm64-v8a/"
-              shared = {prefix + "libkenato_session_jni.so", prefix + "libandroidx.graphics.path.so"}
-              expected = shared | {prefix + "libjingle_peerconnection_so.so"}
-              assert len(names) == len(expected) and set(names) == expected, names
-              for name in sorted(shared):
-                  assert baseline.namelist().count(name) == 1, name
-                  assert candidate.read(name) == baseline.read(name), name
-              # Bind the actual candidate APK to the exact ELF covered by #172 evidence.
-              vendor_elf = "jni/arm64-v8a/libjingle_peerconnection_so.so"
-              candidate_elf = prefix + "libjingle_peerconnection_so.so"
-              assert vendor.namelist().count(vendor_elf) == 1, vendor_elf
-              assert vendor.getinfo(vendor_elf).file_size <= 64 * 1024 * 1024
-              assert candidate.getinfo(candidate_elf).file_size == vendor.getinfo(vendor_elf).file_size
-              native = vendor.read(vendor_elf)
-              assert hashlib.sha256(native).hexdigest() == "c1698ac13b354f401082d1a18bcb550e2a2cd1e28ee344b0dfc064c5ae177d2b"
-              assert candidate.read(candidate_elf) == native, candidate_elf
-              candidate_notice = "assets/kenato/licenses/m160/NOTICE.txt"
-              vendor_notice = "META-INF/NOTICE"
-              assert candidate.namelist().count(candidate_notice) == vendor.namelist().count(vendor_notice) == 1
-              assert candidate.getinfo(candidate_notice).file_size == vendor.getinfo(vendor_notice).file_size == 202764
-              assert candidate.read(candidate_notice) == vendor.read(vendor_notice)
-              print("M160 candidate ELF and NOTICE match pinned producer bytes; not native approval.")
-          PY
+          python3 scripts/verify_controlled_m160_candidate.py "$aar" \
+            --candidate "$apk" --baseline android/app/build/outputs/apk/debug/app-debug.apk \
+            --aapt2 "$ANDROID_HOME/build-tools/37.0.0/aapt2"
           python3 scripts/verify_native_notices.py \
             android/app/build/generated/m3NativeAssets/kenato/licenses/native/NOTICE.txt "$apk"
           python3 scripts/verify_native_notices.py --android \
             android/app/build/generated/runtimeNotices/m160Voice/kenato/licenses/android/NOTICE.txt "$apk"
-          rm -f "$aar" "$apk"
+          sha256sum "$apk"
+          echo "COMPILE_ONLY_PASS; no native, installation or release approval."
 
       - name: Guard Android Java17 bytecode after JDK25 build
         run: python3 scripts/audit_kenato_jvm_target.py android/app/build --max-major 61

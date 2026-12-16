@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun M160LegalNotices() = ThirdPartyLegalNotices(
     "kenato/licenses/m160/NOTICE.txt", "Third-party licenses (WebRTC)", "WebRTC third-party notices",
+    productAcknowledgmentsPath = "kenato/licenses/m160/ACKNOWLEDGMENTS.txt",
 )
 
 @Composable
@@ -38,7 +39,12 @@ internal fun AndroidLegalNotices() = ThirdPartyLegalNotices(
 )
 
 @Composable
-private fun ThirdPartyLegalNotices(assetPath: String, label: String, dialogTitle: String) {
+private fun ThirdPartyLegalNotices(
+    assetPath: String,
+    label: String,
+    dialogTitle: String,
+    productAcknowledgmentsPath: String? = null,
+) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }) { Text(label) }
     if (!open) return
@@ -46,10 +52,13 @@ private fun ThirdPartyLegalNotices(assetPath: String, label: String, dialogTitle
     val context = LocalContext.current
     var sections by remember { mutableStateOf<List<String>?>(null) }
     var unavailable by remember { mutableStateOf(false) }
-    LaunchedEffect(context, assetPath) {
+    LaunchedEffect(context, assetPath, productAcknowledgmentsPath) {
         try {
             sections = withContext(Dispatchers.IO) {
-                context.assets.open(assetPath)
+                val acknowledgment = productAcknowledgmentsPath?.let { path ->
+                    context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText().trim() }
+                }
+                listOfNotNull(acknowledgment) + context.assets.open(assetPath)
                     .bufferedReader(Charsets.UTF_8).use { reader ->
                         reader.readLines().chunked(24).map { it.joinToString("\n") }
                     }

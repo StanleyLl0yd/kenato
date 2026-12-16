@@ -19,8 +19,10 @@ internal class ContactRepository(
     private val clock: ContactClock,
 ) {
     @Synchronized
-    fun publishIdentity(): M2PublicIdentityBundle {
-        val bundle = prepareLocalPublication()
+    fun publishIdentity(): M2PublicIdentityBundle = publishIdentity(false)
+
+    private fun publishIdentity(forceRevision: Boolean): M2PublicIdentityBundle {
+        val bundle = prepareLocalPublication(forceRevision)
         val acceptedRevision = transport.publishIdentity(bundle)
         if (acceptedRevision != bundle.publicationRevision) {
             throw ContactProtocolException("Server accepted an unexpected publication revision")
@@ -30,14 +32,18 @@ internal class ContactRepository(
 
     @Synchronized
     fun createInvite(): ShareableInvite {
-        val creator = publishIdentity()
+        val creator = publishIdentity(true)
         val token = ByteArray(INVITE_TOKEN_BYTES).also(random::nextBytes)
         val signature = identity.sign(ContactCanonical.invitePayload(creator.identityId, token))
         val descriptor = M2InviteDescriptor(creator.identityId.copyOf(), token, signature)
         validateInviteShape(descriptor)
         ContactCrypto.verifyInvite(descriptor, creator.identityPublicKey)
 
-        val expiresAt = transport.createInvite(descriptor)
+        val creationSignature = identity.sign(
+            ContactCanonical.inviteCreationPayload(creator.identityId, token, creator.publicationRevision),
+        )
+        ContactCrypto.verifyInviteCreation(descriptor, creator.publicationRevision, creationSignature, creator.identityPublicKey)
+        val expiresAt = transport.createInvite(descriptor, creator.publicationRevision, creationSignature)
         val now = nowEpochSeconds()
         if (expiresAt <= now) {
             throw ContactProtocolException("Server returned an expired invite")
@@ -150,11 +156,11 @@ internal class ContactRepository(
     @Synchronized
     fun clearContactStateForIdentityRecovery() = localState.clearForIdentityRecovery()
 
-    private fun prepareLocalPublication(): M2PublicIdentityBundle {
+    private fun prepareLocalPublication(forceRevision: Boolean = false): M2PublicIdentityBundle {
         val snapshot = identity.currentIdentity()
         val provisional = snapshot.toUnsignedContactBundle(1)
         val materialHash = ContactCanonical.publicationMaterialHash(provisional)
-        val reservation = localState.reservePublication(provisional.identityId, materialHash)
+        val reservation = localState.reservePublication(provisional.identityId, materialHash, forceRevision)
         val unsigned = snapshot.toUnsignedContactBundle(reservation.revision)
         return identity.signPublicBundle(unsigned)
     }

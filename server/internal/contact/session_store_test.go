@@ -30,7 +30,8 @@ func TestSQLiteSessionBootstrapLifecycle(t *testing.T) {
 
 	token := deterministicToken(0x21)
 	invite := signedInvite(t, creator, creatorKey, token)
-	if _, err := contacts.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil {
+	request := nextCreationRequest(t, ctx, contacts, creator, creatorKey, invite)
+	if _, err := contacts.CreateInvite(ctx, request); err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
 	redemptionProof := signedRedemption(t, creator.IdentityID, redeemer, redeemerKey, token)
@@ -130,6 +131,9 @@ func TestSQLiteSessionBootstrapLifecycle(t *testing.T) {
 
 	if _, err := sessions.ClaimSessionInit(ctx, claim); !errors.Is(err, ErrInviteNotFound) {
 		t.Fatalf("claimed session relationship was retained: %v", err)
+	}
+	if _, err := contacts.CreateInvite(ctx, request); !errors.Is(err, ErrInvalidInvite) {
+		t.Fatalf("claimed session invite creation replay error=%v", err)
 	}
 	assertSessionTemporaryRows(t, store, 0, 0)
 }
@@ -286,7 +290,7 @@ func establishRedeemedInvite(
 ) []byte {
 	t.Helper()
 	invite := signedInvite(t, creator, creatorKey, token)
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil {
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, invite)); err != nil {
 		t.Fatalf("create invite: %v", err)
 	}
 	proof := signedRedemption(t, creator.IdentityID, redeemer, redeemerKey, token)

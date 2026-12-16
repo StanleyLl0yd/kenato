@@ -78,7 +78,7 @@ func TestSQLiteServiceClaimExpiresAtBoundary(t *testing.T) {
 
 	token := deterministicToken(61)
 	invite := signedInvite(t, creator, creatorKey, token)
-	if _, err := service.CreateInvite(ctx, CreateInviteRequest{ProtocolVersion: ProtocolVersion, Invite: invite}); err != nil {
+	if _, err := service.CreateInvite(ctx, nextCreationRequest(t, ctx, service, creator, creatorKey, invite)); err != nil {
 		t.Fatal(err)
 	}
 	redeemer, redeemerKey := newSignedBundle(t, 0)

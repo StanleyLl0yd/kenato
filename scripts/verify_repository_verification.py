@@ -169,15 +169,44 @@ for source_set, fragments in (
     ("m5StorageProbe", ("-PkenatoM5StorageProbe=true", ":android:app:assembleM5StorageProbe")),
     ("m160Voice", (
         "-PkenatoM160Aar=", ":android:app:assembleM160Voice",
-        "m160.8195.0.0/libwebrtc.aar", "14972622",
-        "64745b4a6b98dd0e57bfc3ea56f15f152a4b2328fbfb0309fdff3b4e6db4fbc5",
-        "sha256sum -c -",
+        "uses: ./.github/actions/build-controlled-webrtc",
+        'aar="$RUNNER_TEMP/kenato-upstream-local/kenato-upstream-ndk.aar"',
+        'python3 scripts/verify_controlled_m160_candidate.py "$aar"',
     )),
 ):
     if (Path("android/app/src") / source_set).is_dir():
         for fragment in fragments:
             if fragment not in codeql:
                 errors.append(f"codeql.yml: {source_set} extraction is missing {fragment!r}")
+
+if (Path("android/app/src") / "m160Voice").is_dir():
+    action = read(".github/actions/build-controlled-webrtc/action.yml")
+    for fragment in (
+        "ref: 12e2f2007e29ccf698341df26474d93f4b4451d3",
+        "persist-credentials: false",
+        "scripts/inspect_ndk_r30_crt_notices.py",
+        "scripts/build_upstream_webrtc_android.sh",
+        "probe.read_aar(source, supplements.load(",
+        "ndk.finalize(source, output,",
+        "scripts/verify_controlled_m160_candidate.py",
+    ):
+        if fragment not in action:
+            errors.append(f"controlled WebRTC action: missing build control {fragment!r}")
+    for fragment in (
+        "uses: ./.github/actions/build-controlled-webrtc",
+        'python3 scripts/verify_controlled_m160_candidate.py "$aar"',
+        ":android:app:assembleM160Voice",
+    ):
+        if fragment not in ci:
+            errors.append(f"ci.yml: controlled M160 verification is missing {fragment!r}")
+    build = read("android/app/build.gradle.kts")
+    verifier = read("scripts/verify_controlled_m160_candidate.py")
+    digest = "f0d73775635533d55644e2ff9d5d21162f2d61f18717756a6ab5436339c0235e"
+    if digest not in build or digest not in verifier:
+        errors.append("controlled M160 exact AAR pin missing")
+    publisher = "shiguredo-webrtc-build/webrtc-build/releases/download/"
+    if publisher in ci or publisher in codeql or "actions/upload-artifact" in action:
+        errors.append("unapproved publisher or public native binary distribution in M160 build")
 
 jni_bridge = read("native/session-jni/src/lib.rs")
 if jni_bridge:

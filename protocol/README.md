@@ -62,6 +62,14 @@ KENATO-INVITE-V1\0 || creator_identity_id[32] || invite_token[32]
 
 This lets the redeemer verify end-to-end that the token was created by the identity named in the URI, rather than trusting the server to bind a token to an identity correctly.
 
+Creation additionally requires a fresh, durably reserved identity publication revision and a separate signature over:
+
+```text
+KENATO-INVITE-CREATE-V1\0 || creator_identity_id[32] || invite_token[32] || creation_revision[8, big-endian]
+```
+
+The server consumes the currently published revision atomically with invite insertion. An exact live retry returns the original expiry; deleting an invite does not reset the consumed revision. The response echoes the creation revision. QR/deep links and redeem/claim proofs are unchanged. During coordinated rollout, old clients can use retained contacts and existing unexpired invites but must update before creating new invites. New clients reject a creation response without the revision acknowledgement.
+
 ### M2 redemption proof
 
 The redeemer signs:

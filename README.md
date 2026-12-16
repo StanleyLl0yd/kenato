@@ -57,4 +57,6 @@ Security and privacy are architectural constraints, not optional features. See [
 
 ## License
 
+For distributions containing the controlled upstream WebRTC dependency: This software is based in part on the work of the Independent JPEG Group. Product acknowledgments and the full WebRTC third-party notices are available in Setup → Third-party licenses (WebRTC).
+
 No open-source license has been selected yet. Until a license is added, no rights are granted to copy, modify, or redistribute the source code.
