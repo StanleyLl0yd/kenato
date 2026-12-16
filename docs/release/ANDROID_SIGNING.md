@@ -37,7 +37,7 @@ The release workflow:
 7. decodes the keystore with restrictive permissions into `$RUNNER_TEMP`;
 8. validates the expected keystore alias;
 9. runs tests/lint and builds signed APK/AAB from the same source revision;
-10. verifies APK/AAB signatures and matches both certificate fingerprints to `ANDROID_CERT_SHA256`;
+10. verifies APK/AAB signatures against `ANDROID_CERT_SHA256`; every AAB payload entry must be integrity-checked and have exactly one expected signer, with duplicate/noncanonical entries and ambiguous signing metadata rejected;
 11. creates and verifies SHA-256 artifact checksums;
 12. creates OIDC-backed GitHub artifact attestations for APK and AAB;
 13. uploads only the packaged signed artifacts/checksum;
