@@ -8,6 +8,7 @@ on:
       - android/app/build.gradle.kts
       - .github/workflows/release-android.yml
       - scripts/publish_android_release.sh
+      - scripts/VerifyAabSignatures.java
 
 permissions: {}
 
@@ -307,8 +308,7 @@ jobs:
 
           jarsigner -verify "$source_aab" | tee "$RUNNER_TEMP/jarsigner-report.txt"
           grep -F 'jar verified.' "$RUNNER_TEMP/jarsigner-report.txt"
-          aab_fingerprint="$(keytool -printcert -jarfile "$source_aab" | awk -F': ' '/SHA256:/ {print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          test "$aab_fingerprint" = "$expected"
+          java scripts/VerifyAabSignatures.java "$source_aab" "$expected"
 
           mkdir -p release
           version="${RELEASE_TAG#v}"
