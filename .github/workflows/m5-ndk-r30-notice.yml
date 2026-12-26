@@ -1,0 +1,48 @@
+name: M5 exact NDK r30 CRT notice match
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/m5-ndk-r30-notice.yml'
+      - 'scripts/inspect_ndk_r30_crt_notices.py'
+
+permissions: {}
+
+jobs:
+  inspect:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'm5/ndk-r30-notice-match'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Match official archive to exact linked CRT hashes
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 scripts/verify_ci_supply_chain.py
+          archive="$(mktemp "$RUNNER_TEMP/ndk-r30.XXXXXX")"
+          trap 'rm -f -- "$archive"' EXIT
+          mkdir "$RUNNER_TEMP/ndk-r30-evidence"
+          curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 --max-filesize 738633529 --output "$archive" https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+          test "$(stat -c %s "$archive")" = 738633529
+          echo "5107f898313790e449e87eee2183d9a20602dee9  $archive" | sha1sum -c -
+          python3 scripts/inspect_ndk_r30_crt_notices.py "$archive" "$RUNNER_TEMP/ndk-r30-evidence"
+      - name: Retain matched license text and JSON only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: m5-ndk-r30-crt-notices
+          path: |
+            ${{ runner.temp }}/ndk-r30-evidence/NOTICE
+            ${{ runner.temp }}/ndk-r30-evidence/NOTICE.toolchain
+            ${{ runner.temp }}/ndk-r30-evidence/prebuilt-NOTICE
+            ${{ runner.temp }}/ndk-r30-evidence/prebuilt-NOTICE.toolchain
+            ${{ runner.temp }}/ndk-r30-evidence/source.properties
+            ${{ runner.temp }}/ndk-r30-evidence/ndk-crt-match.json
+          if-no-files-found: error
+          retention-days: 7
